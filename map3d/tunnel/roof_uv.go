@@ -7,10 +7,29 @@ import (
 
 type roofSectionGraph map[uint32]map[uint32]float64
 
-// 从屋顶四边形中识别横断面边，用三维边长累计横向贴图坐标。
+// 从屋顶面识别横断面边，兼容一侧收拢为三角形的端部面，按三维边长累计横向 UV。
 func (graph roofSectionGraph) addQuad(ids []uint32, positions [][3]float32, line *tunnelCenterline, orderedSections bool) error {
-	if len(ids) != 4 {
-		return fmt.Errorf("centerline roof UV requires quadrilateral roof patches, got %d vertices", len(ids))
+	if len(ids) != 3 && len(ids) != 4 {
+		return fmt.Errorf("centerline roof UV requires triangle or quadrilateral patches, got %d vertices", len(ids))
+	}
+	if line == nil {
+		return fmt.Errorf("centerline roof UV requires a centerline")
+	}
+	for _, id := range ids {
+		if uint64(id) >= uint64(len(positions)) {
+			return fmt.Errorf("roof UV vertex index %d exceeds position count %d", id, len(positions))
+		}
+	}
+	if len(ids) == 3 {
+		var stations [3]float64
+		for i, id := range ids {
+			stations[i], _ = line.coordinates(positions[id])
+		}
+		edges := roofTriangleSectionEdges(ids, positions, stations)
+		for _, edge := range edges {
+			graph.addSectionEdge(edge[0], edge[1], positions)
+		}
+		return nil
 	}
 	var s [4]float64
 	for i, id := range ids {
@@ -32,20 +51,86 @@ func (graph roofSectionGraph) addQuad(ids []uint32, positions [][3]float32, line
 		edges = [][2]int{{1, 2}, {3, 0}}
 	}
 	for _, edge := range edges {
-		a, b := ids[edge[0]], ids[edge[1]]
-		if a == b {
-			continue
-		}
-		if graph[a] == nil {
-			graph[a] = make(map[uint32]float64)
-		}
-		if graph[b] == nil {
-			graph[b] = make(map[uint32]float64)
-		}
-		graph[a][b] = length(edge[0], edge[1])
-		graph[b][a] = graph[a][b]
+		graph.addSectionEdge(ids[edge[0]], ids[edge[1]], positions)
 	}
 	return nil
+}
+
+// roofTriangleSectionEdges 为收拢的四边形识别两条横断面边。
+// 三角形只删除了重复的纵向端点，另外两条横断面边仍需进入 UV 图。
+// 此处不增加几何顶点、不改动三角剖分，也不依赖多边形顺/逆时针。
+func roofTriangleSectionEdges(ids []uint32, positions [][3]float32, stations [3]float64) [][2]uint32 {
+	unique := make([]uint32, 0, 3)
+	for _, id := range ids {
+		found := false
+		for _, old := range unique {
+			if old == id {
+				found = true
+				break
+			}
+		}
+		if !found {
+			unique = append(unique, id)
+		}
+	}
+	// 5mm 顶点焊接后，端部面可能只剩一条横断面边。
+	if len(unique) < 2 {
+		return nil
+	}
+	if len(unique) == 2 {
+		return [][2]uint32{{unique[0], unique[1]}}
+	}
+	pairs := [3][2]int{{0, 1}, {1, 2}, {2, 0}}
+	longitudinal := 0
+	bestScore := -1.0
+	bestLength := math.Inf(1)
+	for i, edge := range pairs {
+		a, b := edge[0], edge[1]
+		p, q := positions[ids[a]], positions[ids[b]]
+		dx := float64(p[0]) - float64(q[0])
+		dy := float64(p[1]) - float64(q[1])
+		dz := float64(p[2]) - float64(q[2])
+		length := math.Sqrt(dx*dx + dy*dy + dz*dz)
+		score := 0.0
+		if length > 1e-12 {
+			score = math.Abs(stations[a]-stations[b]) / length
+		}
+		// 中线端点处投影里程可能全部相同；此时短边是未收拢的纵向边。
+		// 同分时也用短边作为稳定的决定条件，反转绕序后仍识别相同的边。
+		if score > bestScore+1e-12 || (math.Abs(score-bestScore) <= 1e-12 && length < bestLength) {
+			longitudinal, bestScore, bestLength = i, score, length
+		}
+	}
+	edges := make([][2]uint32, 0, 2)
+	for i, edge := range pairs {
+		if i != longitudinal {
+			edges = append(edges, [2]uint32{ids[edge[0]], ids[edge[1]]})
+		}
+	}
+	return edges
+}
+
+// addSectionEdge 记录实际三维边长；重复焊接顶点和零长度边不进入 UV 图。
+func (graph roofSectionGraph) addSectionEdge(a, b uint32, positions [][3]float32) {
+	if a == b {
+		return
+	}
+	p, q := positions[a], positions[b]
+	dx := float64(p[0]) - float64(q[0])
+	dy := float64(p[1]) - float64(q[1])
+	dz := float64(p[2]) - float64(q[2])
+	length := math.Sqrt(dx*dx + dy*dy + dz*dz)
+	if length <= 1e-12 {
+		return
+	}
+	if graph[a] == nil {
+		graph[a] = make(map[uint32]float64)
+	}
+	if graph[b] == nil {
+		graph[b] = make(map[uint32]float64)
+	}
+	graph[a][b] = length
+	graph[b][a] = length
 }
 
 // 每条横断面从有符号横向坐标较小的一端起算，保留拱顶立面过渡带的纹理长度。
