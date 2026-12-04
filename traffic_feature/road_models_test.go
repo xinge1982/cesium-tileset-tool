@@ -18,27 +18,40 @@ import (
 	"github.com/twpayne/go-geom/encoding/geojson"
 )
 
-// Keep old point sources unchanged and require an independent road export.
+// Dispatch road geometry by its configuration and preserve model source validation.
 func TestRoadModelSourceClassification(t *testing.T) {
-	for _, source := range []config.TilesetSourceConfig{{}, {Table: config.TableConfig{Name: "hdpsidewall"}}, {ModelSource: "existing"}} {
+	legacyRoadTable := config.TilesetSourceConfig{ModelSource: "existing", Table: config.TableConfig{Name: "hdpsidewall"}}
+	for _, source := range []config.TilesetSourceConfig{{}, {Table: legacyRoadTable.Table}, legacyRoadTable} {
 		mode, err := ResolveModelSource(source)
 		if err != nil || mode != ModelSourceExisting {
 			t.Fatal(mode, err)
 		}
+		table := GeoTable{GeoTableNames: []string{"hdpsidewall"}, TilesetSources: map[string]config.TilesetSourceConfig{"hdpsidewall": source}}
+		if sources, err := roadModelSources(table); err != nil || len(sources) != 0 {
+			t.Fatalf("source without road settings selected for road generation: %v, %v", sources, err)
+		}
 	}
 	generated := config.TilesetSourceConfig{ModelSource: "generated-road", Table: config.TableConfig{Name: "walls"}, Road: &config.GeneratedRoadConfig{BuildType: "barrier_wave"}}
 	table := GeoTable{GeoTableNames: []string{"walls"}, TilesetSources: map[string]config.TilesetSourceConfig{"walls": generated}}
-	sources, err := roadModelSources(table)
-	if err != nil || len(sources) != 1 {
-		t.Fatal(sources, err)
+	for _, mode := range []string{"generated-road", ""} {
+		generated.ModelSource = mode
+		table.TilesetSources["walls"] = generated
+		if sources, err := roadModelSources(table); err != nil || len(sources) != 1 || sources[0].Road != generated.Road {
+			t.Fatalf("source with road settings and modelSource %q: %v, %v", mode, sources, err)
+		}
 	}
-	table.GeoTableNames = append(table.GeoTableNames, "hdpole")
-	if _, err = roadModelSources(table); err == nil {
-		t.Fatal("accepted mixed road/device export")
+	table.GeoTableNames = append(table.GeoTableNames, "hdpsidewall")
+	table.TilesetSources["hdpsidewall"] = legacyRoadTable
+	if _, err := roadModelSources(table); err == nil || !strings.Contains(err.Error(), "separate configurations") {
+		t.Fatalf("expected a mixed source configuration error, got %v", err)
 	}
 	for _, source := range []config.TilesetSourceConfig{{ModelSource: "generated-road"}, {ModelSource: "unknown"}, {ModelSource: "existing", Road: generated.Road}, {Road: &config.GeneratedRoadConfig{BuildType: "unsupported"}}} {
 		if _, err := ResolveModelSource(source); err == nil {
 			t.Fatal("accepted invalid classification")
+		}
+		table := GeoTable{GeoTableNames: []string{"walls"}, TilesetSources: map[string]config.TilesetSourceConfig{"walls": source}}
+		if _, err := roadModelSources(table); err == nil {
+			t.Fatalf("road source selection accepted invalid configuration: %+v", source)
 		}
 	}
 	models, err := queryGeoHashModelData("", GeoTable{GeoTableNames: []string{"walls"}, TilesetSources: table.TilesetSources}, nil, "wx4g0e", "", projectBound{})

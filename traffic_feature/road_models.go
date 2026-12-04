@@ -60,27 +60,24 @@ func ResolveModelSource(source config.TilesetSourceConfig) (string, error) {
 	return mode, nil
 }
 
-// A road export owns its partition tree; device/building exports keep their old path.
+// Select sources with road geometry settings for the road-only partition pipeline.
 func roadModelSources(table GeoTable) ([]config.TilesetSourceConfig, error) {
 	sources := []config.TilesetSourceConfig{}
-	existing := false
 	for _, name := range table.GeoTableNames {
 		source := table.TilesetSources[name]
-		mode, err := ResolveModelSource(source)
-		if err != nil {
+		if _, err := ResolveModelSource(source); err != nil {
 			return nil, err
 		}
-		if mode == ModelSourceExisting {
-			existing = true
+		if source.Road == nil {
 			continue
 		}
 		if source.Table.Name == "" {
-			return nil, fmt.Errorf("generated source %s has no table", source.ID)
+			return nil, fmt.Errorf("generated road source %s has no table", source.ID)
 		}
 		sources = append(sources, source)
 	}
-	if existing && len(sources) > 0 {
-		return nil, fmt.Errorf("road geometry and existing device/building models require separate tileset configurations")
+	if len(sources) > 0 && len(sources) != len(table.GeoTableNames) {
+		return nil, fmt.Errorf("tileset %q requires separate configurations for sources with and without road generation settings", table.PartitionTableName)
 	}
 	return sources, nil
 }
