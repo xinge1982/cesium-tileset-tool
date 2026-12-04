@@ -15,8 +15,8 @@ func TestClipRoadSurfaceMeshPreservesSeamAttributes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(clipped.Indices) == 0 {
-			t.Fatal("empty half")
+		if len(clipped.Positions) != 5 || len(clipped.Indices) != 9 {
+			t.Fatalf("expected 5 shared vertices and 3 triangles, got %d vertices and %d indices", len(clipped.Positions), len(clipped.Indices))
 		}
 		seams[side] = map[[2]float32][3]float32{}
 		for i, p := range clipped.Positions {
@@ -67,6 +67,27 @@ func TestClipRoadSurfaceMeshPreservesSeamAttributes(t *testing.T) {
 	boundaryOnly, err := ClipRoadSurfaceMesh(mesh, [][2]float64{{2, 0}, {3, 0}, {3, 2}, {2, 2}})
 	if err != nil || len(boundaryOnly.Indices) != 0 {
 		t.Fatalf("boundary-only clip: %v", err)
+	}
+}
+
+func TestClipRoadSurfaceMeshKeepsVertexAttributeSeams(t *testing.T) {
+	mesh := RoadSurfaceMesh{
+		Positions: [][3]float32{{0, 0, 0}, {1, 0, 0}, {1, 0, 1}, {0, 0, 0}, {1, 0, 1}, {0, 0, 1}},
+		Normals:   [][3]float32{{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 0, 1}, {0, 1, 0}},
+		UVs:       [][2]float32{{0, 0}, {1, 0}, {1, 1}, {2, 0}, {1, 1}, {0, 1}},
+		Indices:   []uint32{0, 1, 2, 3, 4, 5},
+	}
+	clipped, err := ClipRoadSurfaceMesh(mesh, [][2]float64{{-1, -1}, {2, -1}, {2, 2}, {-1, 2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(clipped.Positions) != 6 || len(clipped.Indices) != 6 {
+		t.Fatal("vertices across a UV or normal seam must keep separate indices")
+	}
+	for i, index := range clipped.Indices {
+		if clipped.Positions[index] != mesh.Positions[i] || clipped.Normals[index] != mesh.Normals[i] || clipped.UVs[index] != mesh.UVs[i] {
+			t.Fatalf("attributes changed at triangle corner %d", i)
+		}
 	}
 }
 

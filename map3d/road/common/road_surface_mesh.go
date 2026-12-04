@@ -103,6 +103,7 @@ func (m RoadSurfaceMesh) Validate() error {
 // and mesh must use the same source frame; either polygon winding is accepted.
 // Intersections use float64 and interpolate height, normal and UV from the source
 // triangle. It never retriangulates the original road boundary or smooths Z again.
+// Vertices with identical output attributes share an index within this mesh.
 func ClipRoadSurfaceMesh(mesh RoadSurfaceMesh, boundary [][2]float64) (RoadSurfaceMesh, error) {
 	var out RoadSurfaceMesh
 	if err := mesh.Validate(); err != nil {
@@ -132,6 +133,11 @@ func ClipRoadSurfaceMesh(mesh RoadSurfaceMesh, boundary [][2]float64) (RoadSurfa
 			return out, fmt.Errorf("clip boundary must be convex")
 		}
 	}
+	type vertexKey struct {
+		position, normal [3]float32
+		uv               [2]float32
+	}
+	vertexIndices := make(map[vertexKey]uint32)
 	for i := 0; i < len(mesh.Indices); i += 3 {
 		polygon := make([]roadClipVertex, 3)
 		for j := 0; j < 3; j++ {
@@ -172,14 +178,24 @@ func ClipRoadSurfaceMesh(mesh RoadSurfaceMesh, boundary [][2]float64) (RoadSurfa
 				continue
 			}
 			for _, v := range []roadClipVertex{a, b, c} {
-				out.Indices = append(out.Indices, uint32(len(out.Positions)))
-				out.Positions = append(out.Positions, [3]float32{float32(v.pos[0]), float32(v.pos[1]), float32(v.pos[2])})
 				length := math.Sqrt(v.normal[0]*v.normal[0] + v.normal[1]*v.normal[1] + v.normal[2]*v.normal[2])
 				if length == 0 {
 					length = 1
 				}
-				out.Normals = append(out.Normals, [3]float32{float32(v.normal[0] / length), float32(v.normal[1] / length), float32(v.normal[2] / length)})
-				out.UVs = append(out.UVs, [2]float32{float32(v.uv[0]), float32(v.uv[1])})
+				key := vertexKey{
+					position: [3]float32{float32(v.pos[0]), float32(v.pos[1]), float32(v.pos[2])},
+					normal:   [3]float32{float32(v.normal[0] / length), float32(v.normal[1] / length), float32(v.normal[2] / length)},
+					uv:       [2]float32{float32(v.uv[0]), float32(v.uv[1])},
+				}
+				index, exists := vertexIndices[key]
+				if !exists {
+					index = uint32(len(out.Positions))
+					vertexIndices[key] = index
+					out.Positions = append(out.Positions, key.position)
+					out.Normals = append(out.Normals, key.normal)
+					out.UVs = append(out.UVs, key.uv)
+				}
+				out.Indices = append(out.Indices, index)
 			}
 		}
 	}

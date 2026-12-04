@@ -2,14 +2,15 @@ package road
 
 import (
 	"encoding/json"
-	"github.com/qmuntal/gltf"
-	"github.com/twpayne/go-geom"
-	"github.com/twpayne/go-geom/encoding/geojson"
 	"math"
 	"os"
 	"path/filepath"
 	"strconv"
 	"testing"
+
+	"github.com/qmuntal/gltf"
+	"github.com/twpayne/go-geom"
+	"github.com/twpayne/go-geom/encoding/geojson"
 )
 
 func TestRoadSurfaceGeohashSlices(t *testing.T) {
@@ -22,6 +23,7 @@ func TestRoadSurfaceGeohashSlices(t *testing.T) {
 		precision = parsed
 	}
 	surfacePath := os.Getenv("MAP3D_TEST_ROAD_SURFACE_FILE")
+	usingBundledSurface := surfacePath == ""
 	if surfacePath == "" {
 		surfacePath = filepath.Join("test", "road_face_wgs84.geojson")
 	}
@@ -60,6 +62,7 @@ func TestRoadSurfaceGeohashSlices(t *testing.T) {
 	if len(root.Root.Children) != len(result.Tiles) {
 		t.Fatal("tile count mismatch")
 	}
+	var totalVertices, totalCorners, totalGLBBytes int
 	for i, tile := range result.Tiles {
 		doc, err := gltf.Open(tile.GLBPath)
 		if err != nil {
@@ -70,8 +73,32 @@ func TestRoadSurfaceGeohashSlices(t *testing.T) {
 		}
 		assertRoadGLBInsideTileBox(t, doc, root.Root.Children[i].BoundingVolume.Box)
 		assertRoadGLBInsideTileBox(t, doc, root.Root.BoundingVolume.Box)
-		t.Logf("geohash=%s primitives=%d glb_bytes=%d", tile.Geohash, tile.PrimitiveCount, tile.GLBBytes)
+		var vertices, corners int
+		for _, mesh := range doc.Meshes {
+			for _, primitive := range mesh.Primitives {
+				positions, hasPositions := primitive.Attributes[gltf.POSITION]
+				featureIDs, hasFeatureIDs := primitive.Attributes["_FEATURE_ID_0"]
+				if primitive.Indices == nil || !hasPositions || !hasFeatureIDs {
+					t.Fatalf("geohash=%s: primitive missing indices, positions or feature IDs", tile.Geohash)
+				}
+				positionCount := doc.Accessors[positions].Count
+				indexCount := doc.Accessors[*primitive.Indices].Count
+				if positionCount > indexCount || indexCount%3 != 0 || doc.Accessors[featureIDs].Count != positionCount {
+					t.Fatalf("geohash=%s: inconsistent vertex, index or feature ID counts", tile.Geohash)
+				}
+				vertices += positionCount
+				corners += indexCount
+			}
+		}
+		totalVertices += vertices
+		totalCorners += corners
+		totalGLBBytes += tile.GLBBytes
+		t.Logf("geohash=%s primitives=%d vertices=%d triangles=%d glb_bytes=%d", tile.Geohash, tile.PrimitiveCount, vertices, corners/3, tile.GLBBytes)
 	}
+	if usingBundledSurface && bound == "" && precision == 6 && totalVertices >= totalCorners {
+		t.Fatal("expected shared vertex indices in the bundled road surface GLBs")
+	}
+	t.Logf("vertices=%d triangles=%d reused_corners=%d glb_bytes=%d", totalVertices, totalCorners/3, totalCorners-totalVertices, totalGLBBytes)
 	t.Logf("roads=%d centerlines=%d tiles=%d source_area=%.3f sliced_area=%.3f tileset=%s", result.RoadCount, result.CenterlineCount, len(result.Tiles), result.SourceArea, result.SlicedArea, result.TilesetPath)
 }
 

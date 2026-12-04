@@ -85,8 +85,8 @@ mesh; using float64 intersection arithmetic does not restore source precision.
 
 Per-tile coordinate rebasing, adaptive subdivision, LOD and database queries are
 future integration work. Source mesh size is bounded by each original road polygon,
-not by the output tile. The current clipper emits separate vertices per clipped
-triangle; vertex welding and spatial candidate filtering are future optimizations.
+not by the output tile. Within each clipped mesh, triangles reuse vertices with
+identical output position, normal and UV.
 
 CDT remains a native-library dependency. Its nested module is wired into the root
 module with a local replace directive; run tests from a complete checkout containing

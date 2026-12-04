@@ -169,8 +169,9 @@ This is intentional single-owner partitioning, not physical cutting of posts.
 
 This is a fixed-precision experiment without LOD, per-tile rebasing or exact
 curved ellipsoid cuts. Each tile currently retains the source property table
-(including unused rows) and textures. Metadata pruning, mesh-template deduplication,
-vertex welding and adaptive subdivision remain future optimizations. Use a fresh
+(including unused rows) and textures. Within each clipped rail mesh, triangles
+reuse vertices with identical position, normal and UV. Metadata pruning,
+mesh-template deduplication and adaptive subdivision remain future optimizations. Use a fresh
 output directory when changing data or precision: stale files are not removed.
 
 ## Integration test
