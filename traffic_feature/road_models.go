@@ -9,11 +9,13 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"cesium-tileset-tool/config"
 	"cesium-tileset-tool/map3d/road"
 	roadcommon "cesium-tileset-tool/map3d/road/common"
 	"cesium-tileset-tool/pg"
+	log "github.com/sirupsen/logrus"
 	"github.com/twpayne/go-geom"
 	"github.com/twpayne/go-geom/encoding/geojson"
 	"gorm.io/gorm"
@@ -161,6 +163,8 @@ func generateRoadSourceModels(ctx context.Context, table GeoTable, leaves []*Geo
 			_ = os.RemoveAll(runDir)
 		}
 	}()
+	started := time.Now()
+	log.Infof("Road model generation started: sources=%d leaf_tiles=%d", len(sources), len(hashes))
 	for i, source := range sources {
 		if err = ctx.Err(); err != nil {
 			return nil, nil, err
@@ -170,23 +174,40 @@ func generateRoadSourceModels(ctx context.Context, table GeoTable, leaves []*Geo
 		if batchSize == 0 {
 			batchSize = defaultRoadFeatureBatchSize
 		}
+		sourceStarted := time.Now()
+		sourceLog := log.WithFields(log.Fields{
+			"source": fmt.Sprintf("%d/%d", i+1, len(sources)), "table": source.Table.Name,
+			"schema": source.Table.Schema, "build_type": options.BuildType,
+		})
+		sourceLog.Infof("Reading road source: batch_size=%d", batchSize)
 		readOptions := roadFeatureReadOptions{Bound: bounds, BatchSize: batchSize}
 		collection, err := load(ctx, source.Table, options, readOptions)
 		if err != nil {
 			return nil, nil, fmt.Errorf("load road source %s: %w", source.Table.Name, err)
 		}
 		if collection == nil || len(collection.Features) == 0 {
+			sourceLog.Infof("Road source skipped: no features in range, elapsed=%s", time.Since(sourceStarted).Round(time.Millisecond))
 			continue
 		}
+		sourceLog.Infof("Road source read: features=%d elapsed=%s", len(collection.Features), time.Since(sourceStarted).Round(time.Millisecond))
 		var centerlines *geojson.FeatureCollection
 		if options.CenterlineTable != nil {
+			centerlineStarted := time.Now()
+			sourceLog.Infof("Reading road centerlines: centerline_table=%s", options.CenterlineTable.Name)
 			centerlines, err = load(ctx, *options.CenterlineTable, nil, readOptions)
 			if err != nil {
 				return nil, nil, err
 			}
+			count := 0
+			if centerlines != nil {
+				count = len(centerlines.Features)
+			}
+			sourceLog.Infof("Road centerlines read: features=%d elapsed=%s", count, time.Since(centerlineStarted).Round(time.Millisecond))
 		}
 		p := options.Posts
 		materials, overrides := roadMaterialOptionsFromConfig(options)
+		buildStarted := time.Now()
+		sourceLog.Infof("Building road models: target_tiles=%d", len(hashes))
 		result, err := road.BuildRoadModelSlices(ctx, road.RoadModelInput{Features: collection, Centerlines: centerlines}, road.RoadModelOptions{
 			BuildType: road.BuildType(options.BuildType), OutputDir: filepath.Join(runDir, fmt.Sprintf("source-%d", i)),
 			Geohashes: hashes, ModelsOnly: true, IntersectBound: &bounds, TexturePath: options.TexturePath, Materials: materials, MaterialOverrides: overrides,
@@ -215,8 +236,13 @@ func generateRoadSourceModels(ctx context.Context, table GeoTable, leaves []*Geo
 			node.Children = append(node.Children, buildGeneratedRoadLODChain(filepath.ToSlash(relative), built.Box, built.Transform, levels, built.Geohash, i))
 		}
 		outputs = append(outputs, GeneratedRoadOutput{SourceID: source.ID, Table: source.Table.Name, BuildType: options.BuildType, Tiles: len(result.Tiles), SourceInstances: result.SourceInstances, GLBBytes: glbBytes})
+		sourceLog.Infof("Road source complete: written_tiles=%d/%d source_instances=%d glb_bytes=%d build_elapsed=%s total_elapsed=%s",
+			len(result.Tiles), len(hashes), result.SourceInstances, glbBytes,
+			time.Since(buildStarted).Round(time.Millisecond), time.Since(sourceStarted).Round(time.Millisecond))
 	}
 	success = true
+	log.Infof("Road model generation complete: sources_with_data=%d/%d populated_leaves=%d/%d elapsed=%s",
+		len(outputs), len(sources), len(nodes), len(hashes), time.Since(started).Round(time.Millisecond))
 	return nodes, outputs, nil
 }
 
@@ -338,6 +364,9 @@ func readRoadFeatureCollection(ctx context.Context, db *gorm.DB, table config.Ta
 	}
 	fc := &geojson.FeatureCollection{}
 	var cursor any
+	started := time.Now()
+	lastProgress := started
+	batches := 0
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -386,7 +415,17 @@ func readRoadFeatureCollection(ctx context.Context, db *gorm.DB, table config.Ta
 			fc.Features = append(fc.Features, &geojson.Feature{Geometry: g, Properties: fields})
 			cursor = key
 		}
-		if len(batch) < readOptions.BatchSize {
+		if len(batch) > 0 {
+			batches++
+		}
+		done := len(batch) < readOptions.BatchSize
+		now := time.Now()
+		if done || batches == 1 || now.Sub(lastProgress) >= 2*time.Second {
+			log.Infof("Road source read progress: table=%s schema=%q batches=%d features=%d done=%t elapsed=%s",
+				table.Name, table.Schema, batches, len(fc.Features), done, now.Sub(started).Round(time.Millisecond))
+			lastProgress = now
+		}
+		if done {
 			return fc, nil
 		}
 	}
