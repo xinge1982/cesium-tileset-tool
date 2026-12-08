@@ -98,6 +98,31 @@ func TestRoadFeatureAndPartitionQueries(t *testing.T) {
 	}
 }
 
+func TestPublishRoadModelDirectoriesRestoresPreviousBuild(t *testing.T) {
+	dir := t.TempDir()
+	stage := filepath.Join(dir, ".road-build-test")
+	previous := filepath.Join(dir, "source-0", "previous.glb")
+	conflict := filepath.Join(dir, "source-1")
+	for _, name := range []string{filepath.Dir(previous), filepath.Join(stage, "source-0"), filepath.Join(stage, "source-1")} {
+		if err := os.MkdirAll(name, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, file := range []string{previous, conflict} {
+		if err := os.WriteFile(file, []byte("keep"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := publishRoadModelDirectories(dir, stage); err == nil {
+		t.Fatal("expected publishing to fail when a regular file occupies a destination")
+	}
+	for _, file := range []string{previous, conflict} {
+		if data, err := os.ReadFile(file); err != nil || string(data) != "keep" {
+			t.Fatalf("expected %s to be retained: %s, %v", file, data, err)
+		}
+	}
+}
+
 // Use adaptive database leaves directly, including geometries crossing both cells.
 // Emit no source tileset JSON and preserve instancing and feature metadata in the GLBs.
 func TestGenerateRoadSourcesForDatabaseLeaves(t *testing.T) {
@@ -132,12 +157,35 @@ func TestGenerateRoadSourcesForDatabaseLeaves(t *testing.T) {
 		return walls, nil
 	}
 	dir := t.TempDir()
+	staleModels := []string{
+		"road-models/run-old/source-0/tiles/wtw111/surface.glb",
+		"source-0/tiles/wtw111/surface.glb",
+		"source-5/tiles/wtw111/barrier.glb",
+	}
+	unrelated := "source-assets/keep.glb"
+	for _, name := range append(staleModels, unrelated) {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("previous output"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	nodes, outputs, err := generateRoadSourceModels(context.Background(), table, leaves, dir, "120,30,122,32", load)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(nodes) != 2 || len(outputs) != 2 || reads["surface"] != 1 || reads["walls"] != 1 || reads["centers"] != 1 {
 		t.Fatal(nodes, outputs, reads)
+	}
+	for _, name := range staleModels {
+		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(name))); !os.IsNotExist(err) {
+			t.Fatalf("previous build file still present: %s (%v)", name, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(unrelated))); err != nil {
+		t.Fatal(err)
 	}
 	root := &TileNode{Refine: "ADD"}
 	for _, leaf := range leaves {
@@ -172,6 +220,9 @@ func TestGenerateRoadSourcesForDatabaseLeaves(t *testing.T) {
 			if child.Content == nil || !strings.HasSuffix(child.Content.Uri, ".glb") || child.Transform == nil {
 				t.Fatal("not a direct model leaf", child)
 			}
+			if uri := child.Content.Uri; uri != "source-0/tiles/"+node.Geohash+"/surface.glb" && uri != "source-1/tiles/"+node.Geohash+"/barrier.glb" {
+				t.Fatalf("unexpected road model URI %q", uri)
+			}
 			doc, err := gltf.Open(filepath.Join(dir, filepath.FromSlash(child.Content.Uri)))
 			if err != nil {
 				t.Fatal(err)
@@ -204,12 +255,20 @@ func TestGenerateRoadSourcesForDatabaseLeaves(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	uri := nodes[coarse].Children[0].Content.Uri
+	modelPath := filepath.Join(dir, filepath.FromSlash(uri))
+	if err := os.WriteFile(modelPath, []byte("stale GLB"), 0644); err != nil {
+		t.Fatal(err)
+	}
 	repeated, _, err := generateRoadSourceModels(context.Background(), table, leaves, dir, "120,30,122,32", load)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if repeated[coarse].Children[0].Content.Uri == nodes[coarse].Children[0].Content.Uri {
-		t.Fatal("reused old models")
+	if repeated[coarse].Children[0].Content.Uri != uri {
+		t.Fatal("model URI changed on repeat build")
+	}
+	if _, err := gltf.Open(modelPath); err != nil {
+		t.Fatalf("repeat build did not replace stale GLB: %v", err)
 	}
 	// Missing leaves must not cause a fallback to fixed-precision slicing or a DB read.
 	empty, _, err := generateRoadSourceModels(context.Background(), table, nil, dir, "120,30,122,32", func(context.Context, config.TableConfig, *config.GeneratedRoadConfig, roadFeatureReadOptions) (*geojson.FeatureCollection, error) {
@@ -218,6 +277,9 @@ func TestGenerateRoadSourcesForDatabaseLeaves(t *testing.T) {
 	})
 	if err != nil || len(empty) != 0 {
 		t.Fatal(empty, err)
+	}
+	if _, err := os.Stat(modelPath); !os.IsNotExist(err) {
+		t.Fatalf("empty build left previous model behind: %v", err)
 	}
 	if _, _, err = generateRoadSourceModels(context.Background(), table, []*GeoHashTile{leaves[0], leaves[0]}, dir, "120,30,122,32", load); err == nil {
 		t.Fatal("duplicate database leaf accepted")

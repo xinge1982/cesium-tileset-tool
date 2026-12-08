@@ -91,7 +91,7 @@ func TestGeneratedRoadLODChainBounds(t *testing.T) {
 	}
 	local := [12]float64{1000, -500, 20, 50, 0, 0, 0, 100, 0, 0, 0, 6}
 	transform := cesium.GenerateTransformMatrixUP(121.77, 31.12, 0, 0)
-	uri := "road-models/run-test/source-0/tiles/wtw94u/surface.glb"
+	uri := "source-0/tiles/wtw94u/surface.glb"
 	chain := buildGeneratedRoadLODChain(uri, local, transform, levels, "wtw94u", 0)
 	root := &TileNode{Children: []*TileNode{chain}}
 	refreshGeoHashTileBound(root, roadGeometricErrorBase(levels))

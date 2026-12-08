@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"cesium-tileset-tool/config"
@@ -104,9 +107,18 @@ type roadFeatureReadOptions struct {
 
 type roadFeatureLoader func(context.Context, config.TableConfig, *config.GeneratedRoadConfig, roadFeatureReadOptions) (*geojson.FeatureCollection, error)
 
+// Keep overlapping road exports in this process from replacing each other's models.
+var roadModelOutputMu sync.Mutex
+
 // Build GLBs for the database leaves selected by the refinement pass.
 // The caller owns the hierarchy and writes the single road tileset.json.
 func GenerateRoadSourceModels(ctx context.Context, db *gorm.DB, table GeoTable, leaves []*GeoHashTile, outputDirectory, bound string) (map[string]*TileNode, []GeneratedRoadOutput, error) {
+	roadModelOutputMu.Lock()
+	defer roadModelOutputMu.Unlock()
+	return generateRoadSourceModelsFromDB(ctx, db, table, leaves, outputDirectory, bound)
+}
+
+func generateRoadSourceModelsFromDB(ctx context.Context, db *gorm.DB, table GeoTable, leaves []*GeoHashTile, outputDirectory, bound string) (map[string]*TileNode, []GeneratedRoadOutput, error) {
 	if db == nil {
 		return nil, nil, fmt.Errorf("road generation database is nil")
 	}
@@ -127,7 +139,7 @@ func generateRoadSourceModels(ctx context.Context, table GeoTable, leaves []*Geo
 	}
 	nodes := map[string]*TileNode{}
 	outputs := []GeneratedRoadOutput{}
-	if len(sources) == 0 || len(leaves) == 0 {
+	if len(sources) == 0 {
 		return nodes, outputs, nil
 	}
 	if ctx == nil || load == nil || outputDirectory == "" {
@@ -149,23 +161,23 @@ func generateRoadSourceModels(ctx context.Context, table GeoTable, leaves []*Geo
 		byHash[leaf.Geohash] = leaf
 		hashes = append(hashes, leaf.Geohash)
 	}
-	parent := filepath.Join(outputDirectory, "road-models")
-	if err = os.MkdirAll(parent, 0755); err != nil {
+	if err = ctx.Err(); err != nil {
 		return nil, nil, err
 	}
-	runDir, err := os.MkdirTemp(parent, "run-")
+	if err = os.MkdirAll(outputDirectory, 0755); err != nil {
+		return nil, nil, err
+	}
+	stagingDir, err := os.MkdirTemp(outputDirectory, ".road-build-")
 	if err != nil {
 		return nil, nil, err
 	}
-	success := false
-	defer func() {
-		if !success {
-			_ = os.RemoveAll(runDir)
-		}
-	}()
+	defer os.RemoveAll(stagingDir)
 	started := time.Now()
 	log.Infof("Road model generation started: sources=%d leaf_tiles=%d", len(sources), len(hashes))
 	for i, source := range sources {
+		if len(hashes) == 0 {
+			break
+		}
 		if err = ctx.Err(); err != nil {
 			return nil, nil, err
 		}
@@ -208,8 +220,9 @@ func generateRoadSourceModels(ctx context.Context, table GeoTable, leaves []*Geo
 		materials, overrides := roadMaterialOptionsFromConfig(options)
 		buildStarted := time.Now()
 		sourceLog.Infof("Building road models: target_tiles=%d", len(hashes))
+		sourceDir := fmt.Sprintf("source-%d", i)
 		result, err := road.BuildRoadModelSlices(ctx, road.RoadModelInput{Features: collection, Centerlines: centerlines}, road.RoadModelOptions{
-			BuildType: road.BuildType(options.BuildType), OutputDir: filepath.Join(runDir, fmt.Sprintf("source-%d", i)),
+			BuildType: road.BuildType(options.BuildType), OutputDir: filepath.Join(stagingDir, sourceDir),
 			Geohashes: hashes, ModelsOnly: true, IntersectBound: &bounds, TexturePath: options.TexturePath, Materials: materials, MaterialOverrides: overrides,
 			WaveSubtype: options.WaveSubtype, WaveSubtypeField: options.WaveSubtypeField, WaveSubtypeMapping: options.WaveSubtypeMapping,
 			Posts: roadcommon.GuardrailPostOptions{Diameter: p.Diameter, TopAboveBoardCenter: p.TopAboveBoardCenter, Height: p.Height, Spacing: p.Spacing, LateralOffset: p.LateralOffset, RadialSegments: p.RadialSegments},
@@ -224,7 +237,7 @@ func generateRoadSourceModels(ctx context.Context, table GeoTable, leaves []*Geo
 			if !ok {
 				return nil, nil, fmt.Errorf("generator returned non-database leaf %s", built.Geohash)
 			}
-			relative, err := filepath.Rel(outputDirectory, built.GLBPath)
+			relative, err := filepath.Rel(stagingDir, built.GLBPath)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -240,10 +253,72 @@ func generateRoadSourceModels(ctx context.Context, table GeoTable, leaves []*Geo
 			len(result.Tiles), len(hashes), result.SourceInstances, glbBytes,
 			time.Since(buildStarted).Round(time.Millisecond), time.Since(sourceStarted).Round(time.Millisecond))
 	}
-	success = true
+	if err = ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	if err = publishRoadModelDirectories(outputDirectory, stagingDir); err != nil {
+		return nil, nil, err
+	}
 	log.Infof("Road model generation complete: sources_with_data=%d/%d populated_leaves=%d/%d elapsed=%s",
 		len(outputs), len(sources), len(nodes), len(hashes), time.Since(started).Round(time.Millisecond))
 	return nodes, outputs, nil
+}
+
+// Remove the last build's directories from the published path before installing
+// the new ones. Keep them available to restore if a directory move fails.
+func publishRoadModelDirectories(outputDir, stagingDir string) (resultErr error) {
+	oldEntries, err := os.ReadDir(outputDir)
+	if err != nil {
+		return err
+	}
+	newEntries, err := os.ReadDir(stagingDir)
+	if err != nil {
+		return err
+	}
+	backupDir, err := os.MkdirTemp(outputDir, ".road-backup-")
+	if err != nil {
+		return err
+	}
+	var moved, published []string
+	defer func() {
+		if resultErr != nil {
+			var rollbackErr error
+			for _, name := range published {
+				rollbackErr = errors.Join(rollbackErr, os.RemoveAll(filepath.Join(outputDir, name)))
+			}
+			for _, name := range moved {
+				rollbackErr = errors.Join(rollbackErr, os.Rename(filepath.Join(backupDir, name), filepath.Join(outputDir, name)))
+			}
+			if rollbackErr != nil {
+				resultErr = errors.Join(resultErr, fmt.Errorf("restore road models from %s: %w", backupDir, rollbackErr))
+				return
+			}
+		}
+		if err := os.RemoveAll(backupDir); err != nil {
+			log.Warnf("Remove previous road model output %s: %v", backupDir, err)
+		}
+	}()
+	for _, entry := range oldEntries {
+		name := entry.Name()
+		suffix, sourceDir := strings.CutPrefix(name, "source-")
+		index, parseErr := strconv.Atoi(suffix)
+		if !entry.IsDir() || (name != "road-models" && !(sourceDir && parseErr == nil && index >= 0 && strconv.Itoa(index) == suffix)) {
+			continue
+		}
+		if err := os.Rename(filepath.Join(outputDir, name), filepath.Join(backupDir, name)); err != nil {
+			return fmt.Errorf("retire previous road model directory %s: %w", name, err)
+		}
+		moved = append(moved, name)
+	}
+	for _, entry := range newEntries {
+		name := entry.Name()
+		if err := os.Rename(filepath.Join(stagingDir, name), filepath.Join(outputDir, name)); err != nil {
+			return fmt.Errorf("publish road model directory %s: %w", name, err)
+		}
+		published = append(published, name)
+	}
+	log.Infof("Road model output replaced: removed_dirs=%d written_dirs=%d", len(moved), len(published))
+	return nil
 }
 
 // Transform the center as a point and the half axes as vectors into ECEF.

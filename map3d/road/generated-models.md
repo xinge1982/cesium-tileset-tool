@@ -19,7 +19,7 @@
 - 道路面从完整 Polygon(Z)/MultiPolygon(Z) 三角化，再将网格裁切到各叶子格子。
 - 护栏按本次范围内读取的完整 LineString(Z)/MultiLineString(Z) 构建链并确定 UV、采样相位，再按最终叶子裁切波板网格。立柱按采样锚点确定唯一归属，保留 GPU instancing。
 - 一个叶子可以有道路面和护栏等多个道路模型内容节点，全部直接引用 GLB。父级包围盒在 ECEF 中合并，各 GLB 的 ENU 变换只应用一次。
-- 输出模型位于 `road-models/run-*/source-*/tiles/<geohash>/`，主目录只生成一个道路 `tileset.json`；另外仍有编译/分片报告。道路分支不按 `partition.splitLevel` 拆出其他 tileset JSON。
+- 输出模型位于 `source-*/tiles/<geohash>/`，主目录只生成一个道路 `tileset.json`；另外仍有编译/分片报告。道路分支不按 `partition.splitLevel` 拆出其他 tileset JSON。新 GLB 生成完成后，发布前清理旧版 `road-models/` 和之前生成的 `source-<编号>/` 目录。
 
 源几何读取时转换成 EPSG:4326 并保留 Z。护栏输入线 Z 为地面高程。`bound` 限定参与细分的格子及相交源要素；跨越范围的原始要素会保留，模型裁切在叶子边界进行，不在项目范围边界重新裁切。因此边缘格子的模型可能稍超出项目 `bound`。数据库读取阶段会先按 `bound` 筛选道路和中心线，不额外查询范围外的护栏链上下文；缩小测试范围可能改变链起点、采样相位或端点归属。正式完整导出应使用覆盖全部数据的范围。
 
