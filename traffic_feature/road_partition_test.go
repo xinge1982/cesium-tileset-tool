@@ -3,10 +3,13 @@ package traffic_feature
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"cesium-tileset-tool/config"
 	"github.com/DATA-DOG/go-sqlmock"
@@ -37,6 +40,63 @@ func roadTestTable() GeoTable {
 	return GeoTable{PartitionTableName: "road_parts", Threshold: 50, GeoTableNames: []string{"surfaces"}, TilesetSources: map[string]config.TilesetSourceConfig{
 		"surfaces": {ID: "surface", ModelSource: "generated-road", Table: config.TableConfig{Name: "surfaces", PrimaryKey: "id", GeometryField: "geom"}, Road: &config.GeneratedRoadConfig{BuildType: "road_surface"}},
 	}}
+}
+
+func expectRoadGeographyIndexLookup(mock sqlmock.Sqlmock, relation, indexName string) *sqlmock.ExpectedQuery {
+	mock.ExpectBegin()
+	mock.ExpectExec(`SELECT pg_advisory_xact_lock`).WithArgs(relation).WillReturnResult(sqlmock.NewResult(0, 0))
+	return mock.ExpectQuery(`SELECT i.indisvalid AS valid`).WithArgs(relation, indexName)
+}
+
+func TestEnsureRoadSourceGeographyIndexes(t *testing.T) {
+	db, mock := roadMockDB(t)
+	sources := []config.TilesetSourceConfig{
+		{Table: config.TableConfig{Name: "public.hdpsidewall", GeometryField: "shape"}},
+		{Table: config.TableConfig{Name: "faces", Schema: "survey"}},
+	}
+	expectRoadGeographyIndexLookup(mock, `"public"."hdpsidewall"`, "idx_hdpsidewall_geog_4326_gist").
+		WillReturnRows(sqlmock.NewRows([]string{"valid"}).AddRow(true))
+	mock.ExpectCommit()
+	expectRoadGeographyIndexLookup(mock, `"survey"."faces"`, "idx_faces_geog_4326_gist").
+		WillReturnRows(sqlmock.NewRows([]string{"valid"}))
+	mock.ExpectExec("SET LOCAL statement_timeout = 0").WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(regexp.QuoteMeta(`CREATE INDEX "idx_faces_geog_4326_gist" ON "survey"."faces" USING gist ((ST_Transform("geom", 4326)::geography))`)).
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectCommit()
+	if err := ensureRoadSourceGeographyIndexes(db, sources); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEnsureRoadSourceGeographyIndexesReturnsBuildError(t *testing.T) {
+	db, mock := roadMockDB(t)
+	expectRoadGeographyIndexLookup(mock, `"public"."hdpsidewall"`, "idx_hdpsidewall_geog_4326_gist").
+		WillReturnRows(sqlmock.NewRows([]string{"valid"}))
+	mock.ExpectExec("SET LOCAL statement_timeout = 0").WillReturnResult(sqlmock.NewResult(0, 0))
+	buildErr := errors.New("permission denied")
+	mock.ExpectExec(regexp.QuoteMeta(`CREATE INDEX "idx_hdpsidewall_geog_4326_gist" ON "public"."hdpsidewall" USING gist ((ST_Transform("shape", 4326)::geography))`)).
+		WillReturnError(buildErr)
+	mock.ExpectRollback()
+	err := ensureRoadSourceGeographyIndexes(db, []config.TilesetSourceConfig{
+		{Table: config.TableConfig{Name: "hdpsidewall", Schema: "public", GeometryField: "shape"}},
+	})
+	if !errors.Is(err, buildErr) || !strings.Contains(err.Error(), "idx_hdpsidewall_geog_4326_gist") {
+		t.Fatalf("expected index name and build error, got %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRoadGeographyIndexNameLongTable(t *testing.T) {
+	table := strings.Repeat("路", 20)
+	name := roadGeographyIndexName(table)
+	if len(name) > 63 || !utf8.ValidString(name) || name == roadGeographyIndexName(table+"面") {
+		t.Fatalf("invalid or ambiguous index name %q", name)
+	}
 }
 
 // Retain small nonempty leaves and prune obsolete descendants after source changes.
@@ -70,6 +130,9 @@ func TestRefineUntilStableIncludesRoadSources(t *testing.T) {
 	previous := AllTiles
 	AllTiles = []GeoTable{roadTestTable()}
 	t.Cleanup(func() { AllTiles = previous })
+	expectRoadGeographyIndexLookup(mock, `"surfaces"`, "idx_surfaces_geog_4326_gist").
+		WillReturnRows(sqlmock.NewRows([]string{"valid"}).AddRow(true))
+	mock.ExpectCommit()
 	mock.ExpectQuery(`SELECT count\(\*\) FROM "road_parts"`).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 	mock.ExpectQuery(`SELECT MIN\(level\) FROM "road_parts"`).WillReturnRows(sqlmock.NewRows([]string{"min"}).AddRow(3))
 	mock.ExpectQuery(`SELECT p.geohash, COUNT\(\*\) AS count`).WillReturnRows(sqlmock.NewRows([]string{"geohash", "count"}).AddRow("wtw", 1))

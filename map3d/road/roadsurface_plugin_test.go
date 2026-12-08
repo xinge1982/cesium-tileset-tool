@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -2069,6 +2070,9 @@ func markLineFeaturesLowCost(features []LineFeature) {
 }
 
 func roadMarkColor(fields FeatureFields) string {
+	if color := strings.TrimSpace(featureFieldString(fields, "color")); strings.HasPrefix(color, "#") {
+		return color
+	}
 	switch featureFieldInt64(fields, "color") {
 	case 1:
 		return "#FF0000"
@@ -2089,6 +2093,9 @@ func roadMarkColor(fields FeatureFields) string {
 	case 9:
 		return "#FFFFFF"
 	default:
+		if color := strings.TrimSpace(featureFieldString(fields, "ys")); strings.HasPrefix(color, "#") {
+			return color
+		}
 		return "#FFFFFF"
 	}
 }

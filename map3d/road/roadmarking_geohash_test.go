@@ -17,6 +17,15 @@ import (
 )
 
 func TestRoadMarkingGeohashSlices(t *testing.T) {
+	testRoadMarkGeohashSlices(t, BuildTypeRoadMarking)
+}
+
+func TestRoadMarkSurfaceGeohashSlices(t *testing.T) {
+	testRoadMarkGeohashSlices(t, BuildTypeRoadMarkSurface)
+}
+
+func testRoadMarkGeohashSlices(t *testing.T, buildType BuildType) {
+	t.Helper()
 	precision := 6
 	if value := os.Getenv("MAP3D_TEST_GEOHASH_PRECISION"); value != "" {
 		var err error
@@ -29,10 +38,16 @@ func TestRoadMarkingGeohashSlices(t *testing.T) {
 	if surfacePath == "" {
 		surfacePath = filepath.Join("test", "road_face_wgs84.geojson")
 	}
-	markingPath := os.Getenv("MAP3D_TEST_ROAD_MARKING_FILE")
+	markingEnv, fixture := "MAP3D_TEST_ROAD_MARKING_FILE", "road_line.geojson"
+	outputName, glbName := "roadmarking-geohash", "marking.glb"
+	if buildType == BuildTypeRoadMarkSurface {
+		markingEnv, fixture = "MAP3D_TEST_ROAD_MARK_SURFACE_FILE", "road_mark.geojson"
+		outputName, glbName = "roadmark-surface-geohash", "mark-surface.glb"
+	}
+	markingPath := os.Getenv(markingEnv)
 	usingBundledMarkings := markingPath == ""
 	if usingBundledMarkings {
-		markingPath = filepath.Join("test", "road_line.geojson")
+		markingPath = filepath.Join("test", fixture)
 	}
 	roads := readFeatureCollectionForTest(t, surfacePath)
 	markings := readFeatureCollectionForTest(t, markingPath)
@@ -48,7 +63,6 @@ func TestRoadMarkingGeohashSlices(t *testing.T) {
 	if len(markings.Features) == 0 {
 		t.Fatal("no complete marking features in the input range")
 	}
-	markings = enrichLineRoadIDsForTest(t, markings, roads)
 	base, region, err := calcTileContextFromFeatureCollection(markings)
 	if err != nil {
 		t.Fatal(err)
@@ -62,14 +76,24 @@ func TestRoadMarkingGeohashSlices(t *testing.T) {
 		t.Fatal(err)
 	}
 	builder, err := NewRoadTileBuilder(TileContext{
-		TileID: "road-marking-geohash-source", Region: region, BasePoint: base, SRID: 4326, UseENU: true,
+		TileID: outputName + "-source", Region: region, BasePoint: base, SRID: 4326, UseENU: true,
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	features := buildRoadMarkingFeaturesForTest(markings)
-	sourceMeshes, sourceArea := buildRoadMarkingSourceMeshes(t, builder, RoadSurfaceFeaturesFromGeoJSON(roads, ""), features)
+	var features []SurfaceFeature
+	var lines []LineFeature
+	if buildType == BuildTypeRoadMarkSurface {
+		features = buildRoadMarkSurfaceFeaturesForTest(markings)
+	} else {
+		lines = buildRoadMarkingFeaturesForTest(enrichLineRoadIDsForTest(t, markings, roads))
+		features = make([]SurfaceFeature, len(lines))
+		for i, line := range lines {
+			features[i] = SurfaceFeature{FeatureInput: line.FeatureInput, Material: line.Material}
+		}
+	}
+	sourceMeshes, sourceArea := buildRoadMarkSourceMeshes(t, builder, RoadSurfaceFeaturesFromGeoJSON(roads, ""), buildType, features, lines)
 	meshIndex, err := newRoadMeshIndex(sourceMeshes)
 	if err != nil {
 		t.Fatal(err)
@@ -78,7 +102,7 @@ func TestRoadMarkingGeohashSlices(t *testing.T) {
 	if outDir == "" {
 		outDir = t.TempDir()
 	}
-	outDir = filepath.Join(outDir, "roadmarking-geohash")
+	outDir = filepath.Join(outDir, outputName)
 	transform := cesium.GenerateTransformMatrixUP(base[0], base[1], base[2], 0)
 	tileset := tilesetJSON{
 		Asset: tilesetAsset{Version: "1.1"}, GeometricError: 100,
@@ -123,10 +147,7 @@ func TestRoadMarkingGeohashSlices(t *testing.T) {
 			for _, p := range cut.Positions {
 				tileBounds.Expand([3]float64{float64(p[0]), float64(p[1]), float64(p[2])})
 			}
-			feature := features[ref.feature]
-			written, err := runtime.Meshes.WriteRoadSurfaceMeshes(SurfaceFeature{
-				FeatureInput: feature.FeatureInput, Material: feature.Material,
-			}, []common.RoadSurfaceMesh{cut})
+			written, err := runtime.Meshes.WriteRoadSurfaceMeshes(features[ref.feature], []common.RoadSurfaceMesh{cut})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -146,7 +167,7 @@ func TestRoadMarkingGeohashSlices(t *testing.T) {
 		if err := CompactDocument(doc); err != nil {
 			t.Fatal(err)
 		}
-		uri := "tiles/" + hash + "/marking.glb"
+		uri := "tiles/" + hash + "/" + glbName
 		path := filepath.Join(outDir, filepath.FromSlash(uri))
 		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 			t.Fatal(err)
@@ -169,8 +190,11 @@ func TestRoadMarkingGeohashSlices(t *testing.T) {
 	if len(tileset.Root.Children) == 0 {
 		t.Fatal("no nonempty marking tiles generated")
 	}
-	if usingBundledMarkings && bound == "" && precision == 6 && !splitMarking {
+	if buildType == BuildTypeRoadMarking && usingBundledMarkings && bound == "" && precision == 6 && !splitMarking {
 		t.Fatal("expected a marking to span multiple tiles")
+	}
+	if usingBundledMarkings && bound == "" && precision == 6 && len(tileset.Root.Children) < 2 {
+		t.Fatal("expected multiple tiles for bundled markings")
 	}
 	// Thin strips can pick up small area differences when clipped vertices round to float32.
 	if sourceArea <= 0 || math.Abs(sourceArea-slicedArea)/sourceArea > 1e-4 {
@@ -209,8 +233,8 @@ func TestRoadMarkingGeohashSlices(t *testing.T) {
 		len(features), len(tileset.Root.Children), sourceArea, slicedArea, totalGLBBytes, path)
 }
 
-// Build complete markings before clipping so dashed lines keep their phase across cells.
-func buildRoadMarkingSourceMeshes(t *testing.T, builder *RoadTileBuilder, roads []SurfaceFeature, features []LineFeature) ([][]common.RoadSurfaceMesh, float64) {
+// Project and triangulate complete markings before clipping them into cells.
+func buildRoadMarkSourceMeshes(t *testing.T, builder *RoadTileBuilder, roads []SurfaceFeature, buildType BuildType, features []SurfaceFeature, lines []LineFeature) ([][]common.RoadSurfaceMesh, float64) {
 	t.Helper()
 	doc := gltf.NewDocument()
 	runtime, err := builder.newRuntime(doc)
@@ -230,14 +254,28 @@ func buildRoadMarkingSourceMeshes(t *testing.T, builder *RoadTileBuilder, roads 
 			runtime.Projector.AddRoadSurface(featureFieldInt64(road.Fields, "road_id"), mesh.Positions, mesh.Indices)
 		}
 	}
-	plugin, ok := builder.registry.Line(BuildTypeRoadMarking)
-	if !ok {
-		t.Fatal("road_marking plugin is not registered")
+	var build func(int) ([]*gltf.Primitive, error)
+	if buildType == BuildTypeRoadMarkSurface {
+		plugin, ok := builder.registry.Surface(buildType)
+		if !ok {
+			t.Fatalf("%s plugin is not registered", buildType)
+		}
+		build = func(i int) ([]*gltf.Primitive, error) {
+			return plugin.BuildSurface(runtime, features[i])
+		}
+	} else {
+		plugin, ok := builder.registry.Line(buildType)
+		if !ok {
+			t.Fatalf("%s plugin is not registered", buildType)
+		}
+		build = func(i int) ([]*gltf.Primitive, error) {
+			return plugin.BuildLine(runtime, lines[i])
+		}
 	}
 	meshes := make([][]common.RoadSurfaceMesh, len(features))
 	var area float64
-	for i, feature := range features {
-		primitives, err := plugin.BuildLine(runtime, feature)
+	for i := range features {
+		primitives, err := build(i)
 		if err != nil {
 			t.Fatalf("marking %d: %v", i, err)
 		}

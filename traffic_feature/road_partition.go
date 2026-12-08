@@ -1,10 +1,12 @@
 package traffic_feature
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"math"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"cesium-tileset-tool/config"
 	"gorm.io/gorm"
@@ -57,6 +59,67 @@ func quotePartitionRelation(name string) string {
 		parts[i] = quoteIdentifier(parts[i])
 	}
 	return strings.Join(parts, ".")
+}
+
+// Install source indexes before refinement workers start their transactions.
+func ensureRoadSourceGeographyIndexes(db *gorm.DB, sources []config.TilesetSourceConfig) error {
+	for _, source := range sources {
+		relation, geometry, _, err := roadSourceRelation(source.Table)
+		if err != nil {
+			return err
+		}
+		_, tableName, qualified := strings.Cut(source.Table.Name, ".")
+		if !qualified {
+			tableName = source.Table.Name
+		}
+		indexName := roadGeographyIndexName(tableName)
+		err = db.Transaction(func(tx *gorm.DB) error {
+			// Serialize builds of the same source across jobs, including schema aliases.
+			if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(to_regclass(?)::oid::text || ':road_geog_4326', 0))`, relation).Error; err != nil {
+				return err
+			}
+			var index struct{ Valid bool }
+			result := tx.Raw(`SELECT i.indisvalid AS valid
+FROM pg_catalog.pg_index i
+JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid
+WHERE i.indrelid = to_regclass(?) AND c.relname = ?`, relation, indexName).Scan(&index)
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected > 0 {
+				if !index.Valid {
+					return fmt.Errorf("existing index is invalid; rebuild it before refining")
+				}
+				return nil
+			}
+			// The connection's query timeout can be too short for the initial index build.
+			if err := tx.Exec("SET LOCAL statement_timeout = 0").Error; err != nil {
+				return err
+			}
+			return tx.Exec(fmt.Sprintf("CREATE INDEX %s ON %s USING gist ((ST_Transform(%s, 4326)::geography))",
+				quoteIdentifier(indexName), relation, quoteIdentifier(geometry))).Error
+		})
+		if err != nil {
+			return fmt.Errorf("ensure geography index %s on %s: %w", indexName, relation, err)
+		}
+	}
+	return nil
+}
+
+func roadGeographyIndexName(tableName string) string {
+	name := "idx_" + tableName + "_geog_4326_gist"
+	const maxIdentifierBytes = 63
+	if len(name) <= maxIdentifierBytes {
+		return name
+	}
+	hash := sha256.Sum256([]byte(name))
+	suffix := fmt.Sprintf("_%x_geog_4326_gist", hash[:4])
+	prefix := "idx_" + tableName
+	for len(prefix)+len(suffix) > maxIdentifierBytes {
+		_, size := utf8.DecodeLastRuneInString(prefix)
+		prefix = prefix[:len(prefix)-size]
+	}
+	return prefix + suffix
 }
 
 // Preserve legacy point-model statistics and dispatch road-only tables separately.
