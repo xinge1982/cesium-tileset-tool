@@ -6,7 +6,7 @@
 2. `traffic_feature.RefineUntilStable` 在数据库中统计并细分，确定最终 geohash 叶子层级。
 3. `traffic_feature.GenerateAllGeoHashTile` 读取这些叶子，在导出时生成道路面、线状标线和波形护栏 GLB，复用原有 geohash 层级组织逻辑，输出一个道路 `tileset.json`。
 
-道路源不再跳过数据库分片，不再按每个数据源生成独立子 tileset。道路配置只包含道路相关源；设备、建筑等使用已有模型的源放到其他 tileset 配置，混合配置会报错。
+道路源使用同一套数据库分片。主 `tileset.json` 引用各道路源按 Geohash 分组的子 tileset。道路配置只包含道路相关源；设备、建筑等使用已有模型的源放到其他 tileset 配置，混合配置会报错。
 
 ## 分片和建模的职责
 
@@ -14,12 +14,13 @@
 
 道路细分按 `GeoTable.Threshold` 判断，一个格子的源要素数超过阈值才继续细分，最深沿用 `MAX_GEOHASH_LEVEL`（11）。命令行现有默认阈值为 50。这里统计的是源要素数，不是三角形数或 GLB 字节数。未超过阈值的非空子格子保留为叶子；重建时会删除已经不再需要的旧后代分片。
 
-`GenerateRoadSourceModels(ctx, db, table, leaves, outputDirectory, bound)` 接收数据库叶子，返回待加入既有层级的节点和源生成统计；不创建自己的 tileset 层级。它由 `GenerateAllGeoHashTile` 的道路分支调用：
+`GenerateAllGeoHashTile` 的道路分支使用数据库叶子生成 GLB，再组织主 tileset 和各源的子 tileset。需要单独生成 GLB 时，可调用 `GenerateRoadSourceModels(ctx, db, table, leaves, outputDirectory, bound)`，由调用方组织层级。
 
 - 道路面从完整 Polygon(Z)/MultiPolygon(Z) 三角化，再将网格裁切到各叶子格子。
 - 护栏按本次范围内读取的完整 LineString(Z)/MultiLineString(Z) 构建链并确定 UV、采样相位，再按最终叶子裁切波板网格。立柱按采样锚点确定唯一归属，保留 GPU instancing。
-- 一个叶子可以有道路面和护栏等多个道路模型内容节点，全部直接引用 GLB。父级包围盒在 ECEF 中合并，各 GLB 的 ENU 变换只应用一次。
-- 输出模型位于 `source-*/tiles/<geohash>/`，主目录只生成一个道路 `tileset.json`；另外仍有编译/分片报告。道路分支不按 `partition.splitLevel` 拆出其他 tileset JSON。新 GLB 生成完成后，发布前清理旧版 `road-models/` 和之前生成的 `source-<编号>/` 目录。
+- 同一个数据库叶子可以在多个 source 中生成模型。子 tileset 内的模型节点引用本 source 的 GLB。父级包围盒在 ECEF 中合并，各 GLB 的 ENU 变换只应用一次。
+- 每个 `source-<编号>/` 下的 `subtilesets/` 保存子 tileset JSON，`tiles/` 保存 GLB。两个目录都使用标准编译的 Geohash 前缀分级。例如，分组 `wtwj1` 的 JSON 为 `source-0/subtilesets/wt/wtw/wtwj1/tileset.json`，叶子 `wtwj12` 的 GLB 为 `source-0/tiles/wt/wtwj/wtwj12/surface.glb`。
+- 子 JSON 按 `partition.splitLevel` 分组（默认 5）。提前停止细分的叶子使用自身 Geohash。新文件准备完成后，发布前清理旧版 `road-models/` 和之前生成的 `source-<编号>/` 目录。
 
 源几何读取时转换成 EPSG:4326 并保留 Z。护栏输入线 Z 为地面高程。`bound` 限定参与细分的格子及相交源要素；跨越范围的原始要素会保留，模型裁切在叶子边界进行，不在项目范围边界重新裁切。因此边缘格子的模型可能稍超出项目 `bound`。数据库读取阶段会先按 `bound` 筛选道路和中心线，不额外查询范围外的护栏链上下文；缩小测试范围可能改变链起点、采样相位或端点归属。正式完整导出应使用覆盖全部数据的范围。
 
@@ -105,7 +106,7 @@ sources:
 
 `marking` 下的配置均可省略。字段未指定时，会按 `width / bxkd`、`color / ys`、`dash_pattern / bxbl`、`startoffset`、`ldid / road_id` 的顺序取值。无有效线宽时使用 `marking.width`（默认 0.15 m），默认抬高 0.05 m。未设置路面表时使用标线自身高程作为基准。路面表用 `road_id` 或 `hroad_id` 关联，按同一项目范围分批读取。
 
-虚线先按完整输入线分段再裁切，跨瓦片延续同一相位。分片计数包含标线展宽可覆盖的邻格。每格模型写入 `source-<编号>/tiles/<geohash>/marking.glb`。可用 `materials.top` 或 `materialOverrides.road_marking_solid.top`、`materialOverrides.road_marking_dashed.top` 设置材质。
+虚线先按完整输入线分段再裁切，跨瓦片延续同一相位。分片计数包含标线展宽可覆盖的邻格。每格模型写入 `source-<编号>/tiles/` 下对应 Geohash 的 `marking.glb`。可用 `materials.top` 或 `materialOverrides.road_marking_solid.top`、`materialOverrides.road_marking_dashed.top` 设置材质。
 
 护栏支持 `wave_two`、`wave_three`、`wave_nose_end`。业务表含其他墙体时，用实际分类字段过滤和映射，例如：
 

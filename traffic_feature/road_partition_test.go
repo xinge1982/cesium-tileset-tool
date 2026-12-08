@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -170,7 +171,7 @@ func TestRefineUntilStableIncludesRoadSources(t *testing.T) {
 }
 
 // Exercise production export with SQL-provided adaptive leaves and source geometry.
-// No point-model lookup, MinIO request or nested road tileset is permitted.
+// The road build needs no point-model lookup or MinIO request.
 func TestGenerateAllGeoHashTileRoadExport(t *testing.T) {
 	testGenerateAllRoadLODExport(t, config.TilesetLODConfig{})
 }
@@ -188,7 +189,7 @@ func TestGenerateAllGeoHashTileRoadMarking(t *testing.T) {
 		t.Fatal(err)
 	}
 	previous := AllTiles
-	table := GeoTable{PartitionTableName: "road_parts", Threshold: 50, GeoTableNames: []string{"markings"}, TilesetSources: map[string]config.TilesetSourceConfig{"markings": source}}
+	table := GeoTable{PartitionTableName: "road_parts", Threshold: 50, TilesetSplitLevel: 7, GeoTableNames: []string{"markings"}, TilesetSources: map[string]config.TilesetSourceConfig{"markings": source}}
 	AllTiles = []GeoTable{table}
 	t.Cleanup(func() { AllTiles = previous })
 	query, args, err := roadPartitionCountQuery(table, source, "", 6, projectBound{120, 30, 122, 32})
@@ -218,17 +219,20 @@ func TestGenerateAllGeoHashTileRoadMarking(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, hash := range []string{coarse, neighbor} {
-		leaf := FindNodeByGeohash(tileset.Root, hash)
-		uri := "source-0/tiles/" + hash + "/marking.glb"
-		if leaf == nil || len(leaf.Children) != 1 || leaf.Children[0].Content == nil || leaf.Children[0].Content.Uri != uri {
-			t.Fatalf("missing marking tile %s: %+v", uri, leaf)
+		leaf, subDir := readRoadLeafForTest(t, dir, tileset.Root, "source-0", hash, table.TilesetSplitLevel)
+		if len(leaf.Children) != 1 || leaf.Children[0].Content == nil {
+			t.Fatalf("missing marking tile %s: %+v", hash, leaf)
 		}
-		path := filepath.Join(dir, filepath.FromSlash(uri))
-		raw, err := os.ReadFile(path)
+		filename := filepath.Join(subDir, filepath.FromSlash(leaf.Children[0].Content.Uri))
+		expected := filepath.Join(dir, "source-0", "tiles", hash[:2], hash[:4], hash, "marking.glb")
+		if filename != expected {
+			t.Fatalf("marking GLB path = %s, want %s", filename, expected)
+		}
+		raw, err := os.ReadFile(filename)
 		if err != nil || !bytes.Contains(raw, []byte("road_marking_dashed")) {
-			t.Fatalf("missing dashed marking metadata in %s: %v", uri, err)
+			t.Fatalf("missing dashed marking metadata in %s: %v", filename, err)
 		}
-		doc, err := gltf.Open(path)
+		doc, err := gltf.Open(filename)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -247,6 +251,45 @@ func TestGenerateAllGeoHashTileRoadMarking(t *testing.T) {
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func readRoadLeafForTest(t *testing.T, outputDir string, root *TileNode, sourceDir, leafHash string, splitLevel int) (*TileNode, string) {
+	t.Helper()
+	groupHash := leafHash[:min(len(leafHash), splitLevel)]
+	expected := path.Join(sourceDir, externalTilesetRelativePath(groupHash))
+	var placeholder *TileNode
+	var find func(*TileNode)
+	find = func(node *TileNode) {
+		if node.Content != nil && strings.HasPrefix(node.Content.Uri, expected+"?t=") {
+			placeholder = node
+			return
+		}
+		for _, child := range node.Children {
+			find(child)
+		}
+	}
+	find(root)
+	if placeholder == nil || placeholder.Geohash != groupHash || len(placeholder.Children) != 0 {
+		t.Fatalf("missing external tile for %s: %+v", expected, placeholder)
+	}
+	filename := filepath.Join(outputDir, filepath.FromSlash(expected))
+	data, err := os.ReadFile(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shard Tileset
+	if err := json.Unmarshal(data, &shard); err != nil {
+		t.Fatal(err)
+	}
+	if shard.Asset.Version != "1.1" || shard.Root == nil || shard.Root.Geohash != groupHash ||
+		shard.Root.BoundingVolume.Box != placeholder.BoundingVolume.Box || shard.Root.Transform != nil {
+		t.Fatalf("invalid external tileset %s: %+v", expected, shard)
+	}
+	leaf := FindNodeByGeohash(shard.Root, leafHash)
+	if leaf == nil {
+		t.Fatalf("missing leaf %s in %s", leafHash, expected)
+	}
+	return leaf, filepath.Dir(filename)
 }
 
 // Verify configured road thresholds in the actual serialized tileset and report.
@@ -277,7 +320,7 @@ func testGenerateAllRoadLODExport(t *testing.T, lod config.TilesetLODConfig) {
 	roadConfig := table.TilesetSources["surfaces"].Road
 	roadConfig.Materials = map[string]config.GeneratedRoadMaterialConfig{"top": {TexturePath: "not-selected.png"}}
 	roadConfig.MaterialOverrides = map[string]map[string]config.GeneratedRoadMaterialConfig{"road_surface": {"top": {Color: "#00FF00"}}}
-	// Even a configured split level must not create source or hierarchy sub-tilesets.
+	// Exercise a shared prefix above the adaptive database leaves.
 	table.TilesetSplitLevel = 4
 	AllTiles = []GeoTable{table}
 	t.Cleanup(func() { AllTiles = previous })
@@ -293,9 +336,20 @@ func testGenerateAllRoadLODExport(t *testing.T, lod config.TilesetLODConfig) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Verify the JSON consumers actually receive, including the references across files.
+	jsonData, err := os.ReadFile(filepath.Join(dir, "tileset.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal(jsonData, tileset); err != nil {
+		t.Fatal(err)
+	}
+	groups := map[string]bool{}
+	uniqueModels := map[string]bool{}
 	for _, hash := range []string{coarse, fine} {
-		node := FindNodeByGeohash(tileset.Root, hash)
-		if node == nil || node.Level != len(hash) || len(node.Children) != 1 {
+		groups[hash[:table.TilesetSplitLevel]] = true
+		node, subDir := readRoadLeafForTest(t, dir, tileset.Root, "source-0", hash, table.TilesetSplitLevel)
+		if node.Level != len(hash) || len(node.Children) != 1 || node.Children[0].Content == nil {
 			t.Fatal("lost database leaf", hash, node)
 		}
 		if node.GeometricError < roadGeometricErrorBase(levels) {
@@ -303,12 +357,18 @@ func testGenerateAllRoadLODExport(t *testing.T, lod config.TilesetLODConfig) {
 		}
 		content := node.Children[0]
 		firstURI := content.Content.Uri
+		filename := filepath.Join(subDir, filepath.FromSlash(firstURI))
+		expected := filepath.Join(dir, "source-0", filepath.FromSlash(geohashOutputPath("tiles", hash, "surface.glb")))
+		if filename != expected {
+			t.Fatalf("surface GLB path = %s, want %s", filename, expected)
+		}
+		uniqueModels[filename] = true
 		for i, level := range levels {
-			if content.GeometricError != level.GeometricError || content.Content.Uri != firstURI || content.Refine != "REPLACE" {
+			if content.Content == nil || content.GeometricError != level.GeometricError || content.Content.Uri != firstURI || content.Refine != "REPLACE" {
 				t.Fatal("road LOD error/URI/refinement mismatch", content)
 			}
-			if i > 0 && content.Transform != nil {
-				t.Fatal("LOD transform applied more than once")
+			if (i == 0) != (content.Transform != nil) {
+				t.Fatal("road LOD transform should occur on the first level")
 			}
 			if i < len(levels)-1 {
 				if len(content.Children) != 1 {
@@ -319,56 +379,28 @@ func testGenerateAllRoadLODExport(t *testing.T, lod config.TilesetLODConfig) {
 				t.Fatal("LOD3 is not terminal")
 			}
 		}
-	}
-	uniqueModels := map[string]bool{}
-	models := 0
-	var check func(*TileNode)
-	check = func(node *TileNode) {
-		if node.Content != nil {
-			if !strings.HasSuffix(node.Content.Uri, ".glb") {
-				t.Fatal("nested tileset content", node.Content.Uri)
-			}
-			if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(node.Content.Uri))); err != nil {
-				t.Fatal(err)
-			}
-			data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(node.Content.Uri)))
-			if err != nil || !bytes.Contains(data, []byte("9007199254740993")) {
-				t.Fatal("database feature ID lost precision", err)
-			}
-			doc, err := gltf.Open(filepath.Join(dir, filepath.FromSlash(node.Content.Uri)))
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, mesh := range doc.Meshes {
-				for _, primitive := range mesh.Primitives {
-					if primitive.Material == nil {
-						t.Fatal("missing surface material")
-					}
-					pbr := doc.Materials[*primitive.Material].PBRMetallicRoughness
-					if pbr == nil || pbr.BaseColorFactor == nil || *pbr.BaseColorFactor != [4]float64{0, 1, 0, 1} {
-						t.Fatal("source material override did not reach generated GLB", pbr)
-					}
+		data, err := os.ReadFile(filename)
+		if err != nil || !bytes.Contains(data, []byte("9007199254740993")) {
+			t.Fatal("database feature ID lost precision", err)
+		}
+		doc, err := gltf.Open(filename)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, mesh := range doc.Meshes {
+			for _, primitive := range mesh.Primitives {
+				if primitive.Material == nil {
+					t.Fatal("missing surface material")
+				}
+				pbr := doc.Materials[*primitive.Material].PBRMetallicRoughness
+				if pbr == nil || pbr.BaseColorFactor == nil || *pbr.BaseColorFactor != [4]float64{0, 1, 0, 1} {
+					t.Fatal("source material override did not reach generated GLB", pbr)
 				}
 			}
-			uniqueModels[node.Content.Uri] = true
-			models++
-		}
-		for _, child := range node.Children {
-			check(child)
 		}
 	}
-	check(tileset.Root)
-	if models != 2*len(levels) || len(uniqueModels) != 2 {
-		t.Fatal("LOD discarded or duplicated model files", models, uniqueModels)
-	}
-	tilesetJSONCount := 0
-	if err = filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
-		if err == nil && !entry.IsDir() && entry.Name() == "tileset.json" {
-			tilesetJSONCount++
-		}
-		return err
-	}); err != nil || tilesetJSONCount != 1 {
-		t.Fatal("expected one road tileset.json", tilesetJSONCount, err)
+	if len(uniqueModels) != 2 {
+		t.Fatal("expected a distinct GLB per leaf", uniqueModels)
 	}
 	content, err := os.ReadFile(filepath.Join(dir, tilesetGenerationReportFilename))
 	if err != nil {
@@ -378,7 +410,7 @@ func testGenerateAllRoadLODExport(t *testing.T, lod config.TilesetLODConfig) {
 	if err = json.Unmarshal(content, &report); err != nil {
 		t.Fatal(err)
 	}
-	if report.Status != "success" || report.LeafTilesFound != 2 || report.LeafTilesGenerated != 2 || len(report.GeneratedRoads) != 1 || report.ExternalTilesets != 0 {
+	if report.Status != "success" || report.LeafTilesFound != 2 || report.LeafTilesGenerated != 2 || len(report.GeneratedRoads) != 1 || report.ExternalTilesets != len(groups) || report.Files.ExternalTilesetJSONFiles != len(groups) {
 		t.Fatal(report)
 	}
 	if len(report.LOD) != len(levels) || report.Files.GLBFiles != 2 {
@@ -395,24 +427,6 @@ func testGenerateAllRoadLODExport(t *testing.T, lod config.TilesetLODConfig) {
 			}
 		} else if stats.TileFilesGenerated != 0 || stats.TileBytesGenerated != 0 {
 			t.Fatal("shared GLB counted repeatedly", stats)
-		}
-	}
-	// Check the JSON consumers actually receive, rather than just the in-memory tree.
-	jsonData, err := os.ReadFile(filepath.Join(dir, "tileset.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var serialized Tileset
-	if err = json.Unmarshal(jsonData, &serialized); err != nil {
-		t.Fatal(err)
-	}
-	first := FindNodeByGeohash(serialized.Root, coarse).Children[0]
-	for i, level := range levels {
-		if first.GeometricError != level.GeometricError {
-			t.Fatal("serialized road LOD ignored configuration", first.GeometricError, level.GeometricError)
-		}
-		if i < len(levels)-1 {
-			first = first.Children[0]
 		}
 	}
 	if err = mock.ExpectationsWereMet(); err != nil {

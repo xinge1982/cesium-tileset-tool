@@ -3,6 +3,7 @@ package traffic_feature
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -172,7 +173,7 @@ func TestGenerateRoadSourcesForDatabaseLeaves(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	nodes, outputs, err := generateRoadSourceModels(context.Background(), table, leaves, dir, "120,30,122,32", load)
+	nodes, outputs, err := generateRoadSourceModels(context.Background(), table, leaves, dir, "120,30,122,32", nil, load)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +221,7 @@ func TestGenerateRoadSourcesForDatabaseLeaves(t *testing.T) {
 			if child.Content == nil || !strings.HasSuffix(child.Content.Uri, ".glb") || child.Transform == nil {
 				t.Fatal("not a direct model leaf", child)
 			}
-			if uri := child.Content.Uri; uri != "source-0/tiles/"+node.Geohash+"/surface.glb" && uri != "source-1/tiles/"+node.Geohash+"/barrier.glb" {
+			if uri := child.Content.Uri; uri != "source-0/"+geohashOutputPath("tiles", node.Geohash, "surface.glb") && uri != "source-1/"+geohashOutputPath("tiles", node.Geohash, "barrier.glb") {
 				t.Fatalf("unexpected road model URI %q", uri)
 			}
 			doc, err := gltf.Open(filepath.Join(dir, filepath.FromSlash(child.Content.Uri)))
@@ -260,18 +261,33 @@ func TestGenerateRoadSourcesForDatabaseLeaves(t *testing.T) {
 	if err := os.WriteFile(modelPath, []byte("stale GLB"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	repeated, _, err := generateRoadSourceModels(context.Background(), table, leaves, dir, "120,30,122,32", load)
-	if err != nil {
+	const timestamp = "20261208140000"
+	layout := &roadExternalLayout{
+		tileset: newCompiledTileset("road-test", timestamp), timestamp: timestamp, splitLevel: defaultTilesetSplitLevel,
+	}
+	if _, _, err := generateRoadSourceModels(context.Background(), table, leaves, dir, "120,30,122,32", layout, load); err != nil {
 		t.Fatal(err)
 	}
-	if repeated[coarse].Children[0].Content.Uri != uri {
-		t.Fatal("model URI changed on repeat build")
+	mainRoot := newGeohashRoot(layout.children, 1)
+	for i, model := range []string{"surface.glb", "barrier.glb"} {
+		sourceDir := fmt.Sprintf("source-%d", i)
+		for _, leaf := range leaves {
+			node, subDir := readRoadLeafForTest(t, dir, mainRoot, sourceDir, leaf.Geohash, layout.splitLevel)
+			filename := filepath.Join(subDir, filepath.FromSlash(node.Children[0].Content.Uri))
+			want := filepath.Join(dir, sourceDir, filepath.FromSlash(geohashOutputPath("tiles", leaf.Geohash, model)))
+			if filename != want {
+				t.Fatalf("model path = %s, want %s", filename, want)
+			}
+			if _, err := gltf.Open(filename); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	if _, err := gltf.Open(modelPath); err != nil {
 		t.Fatalf("repeat build did not replace stale GLB: %v", err)
 	}
 	// Missing leaves must not cause a fallback to fixed-precision slicing or a DB read.
-	empty, _, err := generateRoadSourceModels(context.Background(), table, nil, dir, "120,30,122,32", func(context.Context, config.TableConfig, *config.GeneratedRoadConfig, roadFeatureReadOptions) (*geojson.FeatureCollection, error) {
+	empty, _, err := generateRoadSourceModels(context.Background(), table, nil, dir, "120,30,122,32", nil, func(context.Context, config.TableConfig, *config.GeneratedRoadConfig, roadFeatureReadOptions) (*geojson.FeatureCollection, error) {
 		t.Fatal("unexpected source query")
 		return nil, nil
 	})
@@ -281,7 +297,7 @@ func TestGenerateRoadSourcesForDatabaseLeaves(t *testing.T) {
 	if _, err := os.Stat(modelPath); !os.IsNotExist(err) {
 		t.Fatalf("empty build left previous model behind: %v", err)
 	}
-	if _, _, err = generateRoadSourceModels(context.Background(), table, []*GeoHashTile{leaves[0], leaves[0]}, dir, "120,30,122,32", load); err == nil {
+	if _, _, err = generateRoadSourceModels(context.Background(), table, []*GeoHashTile{leaves[0], leaves[0]}, dir, "120,30,122,32", nil, load); err == nil {
 		t.Fatal("duplicate database leaf accepted")
 	}
 }

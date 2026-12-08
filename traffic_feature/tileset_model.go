@@ -235,30 +235,21 @@ var buildingDemLock = sync.Mutex{}
 //
 // Example: wtw3sjq9 LOD2 -> tiles/wt/wtw3/wtw3sj/wtw3sjq9/lod2.glb
 func tileModelRelativePath(geohash string, lod int) string {
-	parts := []string{tileModelRootDir}
-	prefixLength := len(geohash) - 2
-	for start := 0; start < prefixLength; start += 2 {
-		end := start + 2
-		if end > prefixLength {
-			end = prefixLength
-		}
-		parts = append(parts, geohash[:end])
-	}
-	parts = append(parts, geohash, fmt.Sprintf("lod%d.glb", lod))
-	return path.Join(parts...)
+	return geohashOutputPath(tileModelRootDir, geohash, fmt.Sprintf("lod%d.glb", lod))
 }
 
 func externalTilesetRelativePath(geohash string) string {
-	parts := []string{externalTilesetRootDir}
+	return geohashOutputPath(externalTilesetRootDir, geohash, "tileset.json")
+}
+
+func geohashOutputPath(rootDir, geohash, filename string) string {
+	parts := []string{rootDir}
 	prefixLength := len(geohash) - 2
 	for start := 0; start < prefixLength; start += 2 {
-		end := start + 2
-		if end > prefixLength {
-			end = prefixLength
-		}
+		end := min(start+2, prefixLength)
 		parts = append(parts, geohash[:end])
 	}
-	parts = append(parts, geohash, "tileset.json")
+	parts = append(parts, geohash, filename)
 	return path.Join(parts...)
 }
 
@@ -709,9 +700,12 @@ func collectOutputFileStats(folder string) (outputFileStats, error) {
 			relativeName, relErr := filepath.Rel(folder, filename)
 			if relErr == nil && relativeName == "tileset.json" {
 				stats.TilesetJSONBytes = info.Size()
-			} else if relErr == nil && strings.HasPrefix(filepath.ToSlash(relativeName), externalTilesetRootDir+"/") {
-				stats.ExternalTilesetJSONFiles++
-				stats.ExternalTilesetJSONBytes += info.Size()
+			} else if relErr == nil {
+				root, subpath, _ := strings.Cut(filepath.ToSlash(relativeName), "/")
+				if root == externalTilesetRootDir || (strings.HasPrefix(root, "source-") && strings.HasPrefix(subpath, externalTilesetRootDir+"/")) {
+					stats.ExternalTilesetJSONFiles++
+					stats.ExternalTilesetJSONBytes += info.Size()
+				}
 			}
 		}
 		return nil
@@ -770,6 +764,12 @@ func rebaseTileContentURIs(node *TileNode, prefix string) {
 }
 
 func writeExternalTilesets(tileset *Tileset, outputDirectory string, splitLevel int, timestamp string) (int, error) {
+	return writeExternalTilesetsMatching(tileset, outputDirectory, timestamp, func(node *TileNode) bool {
+		return node.Level == splitLevel
+	})
+}
+
+func writeExternalTilesetsMatching(tileset *Tileset, outputDirectory, timestamp string, shouldSplit func(*TileNode) bool) (int, error) {
 	if tileset == nil || tileset.Root == nil {
 		return 0, nil
 	}
@@ -780,7 +780,7 @@ func writeExternalTilesets(tileset *Tileset, outputDirectory string, splitLevel 
 			if child == nil {
 				continue
 			}
-			if child.Level == splitLevel && child.Geohash != "" && !strings.Contains(child.Geohash, "#") {
+			if child.Geohash != "" && !strings.Contains(child.Geohash, "#") && shouldSplit(child) {
 				relativePath := externalTilesetRelativePath(child.Geohash)
 				absolutePath := filepath.Join(outputDirectory, filepath.FromSlash(relativePath))
 				if err := os.MkdirAll(filepath.Dir(absolutePath), 0755); err != nil {
@@ -940,6 +940,8 @@ func generateAllGeoHashTile(db *gorm.DB, configName, partitionTable, tilesetsFol
 
 	// 收集geohash
 	now := time.Now()
+	timestamp := now.Format("20060102150405")
+	tileset := newCompiledTileset(configName, timestamp)
 	lodLevels := configuredTileLODLevels(geoTable.LOD)
 	if len(roadSources) > 0 {
 		lodLevels, err = configuredRoadLODLevels(geoTable.LOD)
@@ -958,17 +960,16 @@ func generateAllGeoHashTile(db *gorm.DB, configName, partitionTable, tilesetsFol
 		geohashErrorBase = roadGeometricErrorBase(lodLevels)
 	}
 	splitLevel := effectiveTilesetSplitLevel(geoTable.TilesetSplitLevel)
-	if len(roadSources) > 0 {
-		splitLevel = 0
-	}
 	report.TilesetSplitLevel = splitLevel
 	// 构建叶子节点
 	stageStarted = time.Now()
 	var tilesByGeohash map[string]*TileNode
 	var jobStats []tileGenerationStats
 	var errG error
+	var roadLayout *roadExternalLayout
 	if len(roadSources) > 0 {
-		tilesByGeohash, report.GeneratedRoads, errG = generateRoadSourceModelsFromDB(context.Background(), db, geoTable, leafTiles, tilesetsFolder, boundStr)
+		roadLayout = &roadExternalLayout{tileset: tileset, splitLevel: splitLevel, timestamp: timestamp}
+		tilesByGeohash, report.GeneratedRoads, errG = generateRoadSourceModelsFromDB(context.Background(), db, geoTable, leafTiles, tilesetsFolder, boundStr, roadLayout)
 		// All levels reference the same generated files; count disk output only once.
 		for _, output := range report.GeneratedRoads {
 			for i := range report.LOD {
@@ -998,6 +999,86 @@ func generateAllGeoHashTile(db *gorm.DB, configName, partitionTable, tilesetsFol
 	}
 	stageStarted = time.Now()
 
+	var root *TileNode
+	if roadLayout != nil {
+		root = newGeohashRoot(roadLayout.children, geohashErrorBase)
+		report.ExternalTilesets = roadLayout.count
+	} else {
+		root = buildGeohashHierarchy(tilesByGeohash, geohashErrorBase)
+	}
+
+	tileset.GeometricError = root.GeometricError
+	tileset.Root = root
+	if len(roadSources) == 0 {
+		report.ExternalTilesets, err = writeExternalTilesets(tileset, tilesetsFolder, splitLevel, timestamp)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	data, err := json.MarshalIndent(tileset, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("marshal tileset.json: %w", err)
+	}
+	absPath := filepath.Join(tilesetsFolder, "tileset.json")
+	if err := os.WriteFile(absPath, data, 0644); err != nil {
+		return nil, fmt.Errorf("write tileset.json: %w", err)
+	}
+	report.StageMilliseconds["buildHierarchyAndWriteJSON"] = time.Since(stageStarted).Milliseconds()
+
+	// 删除过期的切片文件，保留一段时间以备没有刷新的页面使用的tileset.json还包含老的切片
+	stageStarted = time.Now()
+	if errR := RemoveFilesOlderThan(tilesetsFolder, 3*24*time.Hour); errR != nil {
+		log.Errorf("删除过期文件错误：%s", errR.Error())
+		report.Warnings = append(report.Warnings, fmt.Sprintf("cleanup expired files: %s", errR))
+	} else {
+		log.Infof("✅ 删除过期文件完成 %s", tilesetsFolder)
+	}
+	report.StageMilliseconds["cleanupExpiredFiles"] = time.Since(stageStarted).Milliseconds()
+
+	log.Infof("✅ tileset.json 生成完成 %s", absPath)
+
+	return tileset, nil
+}
+
+func newCompiledTileset(configName, timestamp string) *Tileset {
+	tileset := &Tileset{
+		ExtensionsUsed: []string{"3DTILES_metadata"},
+		Extensions: Extensions{ThreeDTILESMetadata{
+			Schema: Schema{
+				Classes: Classes{
+					TilesetInfo: TilesetInfo{
+						Properties: Properties{
+							Project: gin.H{
+								"type": "STRING",
+							},
+							LayerType: gin.H{
+								"type": "STRING",
+							},
+							UpdateTime: gin.H{
+								"type": "STRING",
+							},
+						},
+					},
+				},
+			},
+			Tilesets: Tilesets{
+				Main: Main{
+					Class: "TilesetInfo",
+					Properties: Properties{
+						Project:    configName,
+						LayerType:  "pipe",
+						UpdateTime: timestamp,
+					},
+				},
+			},
+		}},
+	}
+	tileset.Asset.Version = "1.1"
+	return tileset
+}
+
+func buildGeohashHierarchy(tilesByGeohash map[string]*TileNode, geohashErrorBase float64) *TileNode {
 	parentMap := map[string]*TileNode{}
 	for gh, node := range tilesByGeohash {
 		var hash = gh
@@ -1075,85 +1156,18 @@ func generateAllGeoHashTile(db *gorm.DB, configName, partitionTable, tilesetsFol
 		}
 	}
 
-	// 合并 boundingVolume
-	root := &TileNode{
-		BoundingVolume: BoundingVolume{},
-		GeometricError: 0,
-		Children:       nil,
-		Level:          2,
-		Geohash:        "root",
-		Refine:         "ADD",
+	var children []*TileNode
+	for _, node := range parentMap {
+		children = append(children, node)
 	}
-	for _, n := range parentMap {
-		root.Children = append(root.Children, n)
-	}
+	sort.Slice(children, func(i, j int) bool { return children[i].Geohash < children[j].Geohash })
+	return newGeohashRoot(children, geohashErrorBase)
+}
+
+func newGeohashRoot(children []*TileNode, geohashErrorBase float64) *TileNode {
+	root := &TileNode{Children: children, Level: 2, Geohash: "root", Refine: "ADD"}
 	refreshGeoHashTileBound(root, geohashErrorBase)
-
-	tileset := &Tileset{
-		GeometricError: root.GeometricError,
-		Root:           root,
-		ExtensionsUsed: []string{"3DTILES_metadata"},
-		Extensions: Extensions{ThreeDTILESMetadata{
-			Schema: Schema{
-				Classes: Classes{
-					TilesetInfo: TilesetInfo{
-						Properties: Properties{
-							Project: gin.H{
-								"type": "STRING",
-							},
-							LayerType: gin.H{
-								"type": "STRING",
-							},
-							UpdateTime: gin.H{
-								"type": "STRING",
-							},
-						},
-					},
-				},
-			},
-			Tilesets: Tilesets{
-				Main: Main{
-					Class: "TilesetInfo",
-					Properties: Properties{
-						Project:    configName,
-						LayerType:  "pipe",
-						UpdateTime: now.Format("20060102150405"),
-					},
-				},
-			},
-		}},
-	}
-	tileset.Asset.Version = "1.1"
-	if len(roadSources) == 0 {
-		report.ExternalTilesets, err = writeExternalTilesets(tileset, tilesetsFolder, splitLevel, now.Format("20060102150405"))
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	data, err := json.MarshalIndent(tileset, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("marshal tileset.json: %w", err)
-	}
-	absPath := filepath.Join(tilesetsFolder, "tileset.json")
-	if err := os.WriteFile(absPath, data, 0644); err != nil {
-		return nil, fmt.Errorf("write tileset.json: %w", err)
-	}
-	report.StageMilliseconds["buildHierarchyAndWriteJSON"] = time.Since(stageStarted).Milliseconds()
-
-	// 删除过期的切片文件，保留一段时间以备没有刷新的页面使用的tileset.json还包含老的切片
-	stageStarted = time.Now()
-	if errR := RemoveFilesOlderThan(tilesetsFolder, 3*24*time.Hour); errR != nil {
-		log.Errorf("删除过期文件错误：%s", errR.Error())
-		report.Warnings = append(report.Warnings, fmt.Sprintf("cleanup expired files: %s", errR))
-	} else {
-		log.Infof("✅ 删除过期文件完成 %s", tilesetsFolder)
-	}
-	report.StageMilliseconds["cleanupExpiredFiles"] = time.Since(stageStarted).Milliseconds()
-
-	log.Infof("✅ tileset.json 生成完成 %s", absPath)
-
-	return tileset, nil
+	return root
 }
 
 func refreshTileBound(node *TileNode) {
