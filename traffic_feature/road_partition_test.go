@@ -257,6 +257,9 @@ func readRoadLeafForTest(t *testing.T, outputDir string, root *TileNode, sourceD
 	t.Helper()
 	groupHash := leafHash[:min(len(leafHash), splitLevel)]
 	expected := path.Join(sourceDir, externalTilesetRelativePath(groupHash))
+	if path.Base(expected) != "node.json" {
+		t.Fatalf("unexpected external tileset filename: %s", expected)
+	}
 	var placeholder *TileNode
 	var find func(*TileNode)
 	find = func(node *TileNode) {

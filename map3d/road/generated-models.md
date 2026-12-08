@@ -19,7 +19,7 @@
 - 道路面从完整 Polygon(Z)/MultiPolygon(Z) 三角化，再将网格裁切到各叶子格子。
 - 护栏按本次范围内读取的完整 LineString(Z)/MultiLineString(Z) 构建链并确定 UV、采样相位，再按最终叶子裁切波板网格。立柱按采样锚点确定唯一归属，保留 GPU instancing。
 - 同一个数据库叶子可以在多个 source 中生成模型。子 tileset 内的模型节点引用本 source 的 GLB。父级包围盒在 ECEF 中合并，各 GLB 的 ENU 变换只应用一次。
-- 每个 `source-<编号>/` 下的 `subtilesets/` 保存子 tileset JSON，`tiles/` 保存 GLB。两个目录都使用标准编译的 Geohash 前缀分级。例如，分组 `wtwj1` 的 JSON 为 `source-0/subtilesets/wt/wtw/wtwj1/tileset.json`，叶子 `wtwj12` 的 GLB 为 `source-0/tiles/wt/wtwj/wtwj12/surface.glb`。
+- 每个 `source-<编号>/` 下的 `subtilesets/` 保存子 tileset 的 `node.json`，`tiles/` 保存 GLB。两个目录都使用标准编译的 Geohash 前缀分级。例如，分组 `wtwj1` 的 JSON 为 `source-0/subtilesets/wt/wtw/wtwj1/node.json`，叶子 `wtwj12` 的 GLB 为 `source-0/tiles/wt/wtwj/wtwj12/surface.glb`。
 - 子 JSON 按 `partition.splitLevel` 分组（默认 5）。提前停止细分的叶子使用自身 Geohash。新文件准备完成后，发布前清理旧版 `road-models/` 和之前生成的 `source-<编号>/` 目录。
 
 源几何读取时转换成 EPSG:4326 并保留 Z。护栏输入线 Z 为地面高程。`bound` 限定参与细分的格子及相交源要素；跨越范围的原始要素会保留，模型裁切在叶子边界进行，不在项目范围边界重新裁切。因此边缘格子的模型可能稍超出项目 `bound`。数据库读取阶段会先按 `bound` 筛选道路和中心线，不额外查询范围外的护栏链上下文；缩小测试范围可能改变链起点、采样相位或端点归属。正式完整导出应使用覆盖全部数据的范围。

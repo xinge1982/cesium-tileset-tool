@@ -215,6 +215,7 @@ const tileModelRootDir = "tiles"
 
 const (
 	externalTilesetRootDir   = "subtilesets"
+	externalTilesetFilename  = "node.json"
 	defaultTilesetSplitLevel = 5
 )
 
@@ -239,7 +240,7 @@ func tileModelRelativePath(geohash string, lod int) string {
 }
 
 func externalTilesetRelativePath(geohash string) string {
-	return geohashOutputPath(externalTilesetRootDir, geohash, "tileset.json")
+	return geohashOutputPath(externalTilesetRootDir, geohash, externalTilesetFilename)
 }
 
 func geohashOutputPath(rootDir, geohash, filename string) string {
@@ -298,8 +299,15 @@ func updateSplitTilesetNodes(rootTileset *Tileset, changes map[string]*TileNode,
 		splitHash := ""
 		if len(geohash) >= splitLevel {
 			splitHash = geohash[:splitLevel]
-			filename = filepath.Join(outputDirectory,
-				filepath.FromSlash(externalTilesetRelativePath(splitHash)))
+			relativePath := externalTilesetRelativePath(splitHash)
+			legacyPath := path.Join(path.Dir(relativePath), "tileset.json")
+			if placeholder := FindTileNodeByGeohash(rootTileset.Root, splitHash); placeholder != nil && placeholder.Content != nil {
+				uri, _, _ := strings.Cut(placeholder.Content.Uri, "?")
+				if uri == legacyPath {
+					relativePath = legacyPath
+				}
+			}
+			filename = filepath.Join(outputDirectory, filepath.FromSlash(relativePath))
 			if _, err := os.Stat(filename); err == nil {
 				external = true
 				if document := documents[filename]; document != nil {
@@ -700,7 +708,7 @@ func collectOutputFileStats(folder string) (outputFileStats, error) {
 			relativeName, relErr := filepath.Rel(folder, filename)
 			if relErr == nil && relativeName == "tileset.json" {
 				stats.TilesetJSONBytes = info.Size()
-			} else if relErr == nil {
+			} else if relErr == nil && entry.Name() == externalTilesetFilename {
 				root, subpath, _ := strings.Cut(filepath.ToSlash(relativeName), "/")
 				if root == externalTilesetRootDir || (strings.HasPrefix(root, "source-") && strings.HasPrefix(subpath, externalTilesetRootDir+"/")) {
 					stats.ExternalTilesetJSONFiles++
