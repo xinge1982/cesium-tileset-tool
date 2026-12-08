@@ -15,11 +15,11 @@ import (
 	"github.com/twpayne/go-geom/encoding/geojson"
 )
 
-// Exercise both public generators without fixtures, textures or a database.
+// Exercise public generators without fixtures, textures or a database.
 func TestBuildRoadModelSlicesPublicAPI(t *testing.T) {
 	box := geohash.BoundingBox(geohash.EncodeWithPrecision(31, 121, 6))
 	x, y := box.MaxLng, (box.MinLat+box.MaxLat)/2
-	for _, kind := range []BuildType{BuildTypeRoadSurface, BuildTypeBarrierWave} {
+	for _, kind := range []BuildType{BuildTypeRoadSurface, BuildTypeBarrierWave, BuildTypeRoadMarking} {
 		t.Run(string(kind), func(t *testing.T) {
 			var geometry geom.T
 			if kind == BuildTypeRoadSurface {
@@ -60,6 +60,33 @@ func TestBuildRoadModelSlicesPublicAPI(t *testing.T) {
 				t.Fatal("source mutated")
 			}
 		})
+	}
+}
+
+func TestRoadMarkingFeatureConversion(t *testing.T) {
+	line := geom.NewLineString(geom.XYZ).MustSetCoords([]geom.Coord{{121, 31, 0}, {121.0001, 31, 0}})
+	props := map[string]any{"id": "1", "line_width": "0.25", "paint": "#FFFF00", "pattern": "6,9", "offset": 3, "road": "9007199254740993"}
+	fc := &geojson.FeatureCollection{Features: []*geojson.Feature{{Geometry: line, Properties: props}}}
+	features, err := RoadMarkingFeaturesFromGeoJSON(fc, RoadModelOptions{Marking: RoadMarkingOptions{
+		WidthField: "line_width", ColorField: "paint", DashPatternField: "pattern",
+		StartOffsetField: "offset", RoadIDField: "road", Height: 0.08,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	feature := features[0]
+	if feature.Width != 0.25 || feature.Height != 0.08 || feature.Material.Top.Color != "#FFFF00" ||
+		feature.Fields["bxbl"] != "6,9" || feature.Fields["startoffset"] != "3" ||
+		feature.Fields["ldid"] != int64(9007199254740993) || feature.Features[0]["type"] != "road_marking_dashed" {
+		t.Fatal(feature)
+	}
+	if _, ok := props["bxbl"]; ok {
+		t.Fatal("source properties were mutated")
+	}
+	fc.Features[0].Properties = map[string]any{"ldid": float64(14241000096)}
+	features, err = RoadMarkingFeaturesFromGeoJSON(fc, RoadModelOptions{})
+	if err != nil || features[0].Fields["ldid"] != int64(14241000096) {
+		t.Fatal(features, err)
 	}
 }
 

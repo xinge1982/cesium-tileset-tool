@@ -19,6 +19,9 @@ func ValidateRoadMaterials(buildType BuildType, materials map[string]RoadMateria
 	case BuildTypeRoadSurface:
 		parts = map[string]bool{"top": true, "side": true, "bottom": true}
 		subtypes = map[string]bool{string(BuildTypeRoadSurface): true}
+	case BuildTypeRoadMarking:
+		parts = map[string]bool{"top": true}
+		subtypes = map[string]bool{"road_marking_solid": true, "road_marking_dashed": true}
 	case BuildTypeBarrierWave:
 		parts = map[string]bool{"rail": true, "post": true}
 		subtypes = map[string]bool{"wave_two": true, "wave_three": true, "wave_nose_end": true}
@@ -85,6 +88,11 @@ func ResolveRoadMaterials(buildType BuildType, subtype, texturePath string, mate
 		}
 		fallback := legacy(color("#555555"))
 		return MaterialSet{Top: choose("top", fallback), Side: choose("side", fallback), Bottom: choose("bottom", fallback)}, nil
+	case BuildTypeRoadMarking:
+		if subtype != "road_marking_solid" && subtype != "road_marking_dashed" {
+			return MaterialSet{}, fmt.Errorf("unsupported marking material subtype %q", subtype)
+		}
+		return MaterialSet{Top: choose("top", legacy(MaterialRef{}))}, nil
 	case BuildTypeBarrierWave:
 		if subtype != "wave_two" && subtype != "wave_three" && subtype != "wave_nose_end" {
 			return MaterialSet{}, fmt.Errorf("unsupported wave material subtype %q", subtype)

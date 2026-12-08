@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"cesium-tileset-tool/config"
 )
@@ -282,14 +283,15 @@ func TestWriteExternalTilesetsSplitsAtConfiguredGeohashLevel(t *testing.T) {
 		t.Fatalf("external tileset count = %d, want 1", count)
 	}
 	placeholder := tileset.Root.Children[0]
-	if placeholder.Content == nil || placeholder.Content.Uri != "subtilesets/wt/wtw/wtwj1/tileset.json?t=20260919" {
+	if placeholder.Content == nil || placeholder.Content.Uri != "subtilesets/wt/wtw/wtwj1/node.json?t=20260919" {
 		t.Fatalf("unexpected external tileset reference: %+v", placeholder.Content)
 	}
 	if placeholder.Transform == nil || len(placeholder.Children) != 0 {
 		t.Fatal("external tileset placeholder did not preserve transform or still contains children")
 	}
 
-	data, err := os.ReadFile(filepath.Join(output, "subtilesets", "wt", "wtw", "wtwj1", "tileset.json"))
+	subdir := filepath.Join(output, "subtilesets", "wt", "wtw", "wtwj1")
+	data, err := os.ReadFile(filepath.Join(subdir, "node.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,6 +307,56 @@ func TestWriteExternalTilesetsSplitsAtConfiguredGeohashLevel(t *testing.T) {
 	}
 	if external.Root.Transform != nil {
 		t.Fatal("external root transform must be inherited from its placeholder")
+	}
+	if _, err := os.Stat(filepath.Join(subdir, "tileset.json")); !os.IsNotExist(err) {
+		t.Fatalf("expected only node.json in the external tileset directory, got %v", err)
+	}
+}
+
+func TestUpdateSplitTilesetNodesUsesReferencedFilename(t *testing.T) {
+	for _, name := range []string{"node.json", "tileset.json"} {
+		t.Run(name, func(t *testing.T) {
+			const hash = "wtwj1"
+			const relativeDir = "subtilesets/wt/wtw/wtwj1/"
+			output := t.TempDir()
+			dir := filepath.Join(output, filepath.FromSlash(relativeDir))
+			if err := os.MkdirAll(dir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			original := []byte(`{"root":{"geohash":"wtwj1"}}`)
+			// Simulate a rebuilt shard coexisting with the file from an earlier build.
+			for _, filename := range []string{"node.json", "tileset.json"} {
+				if err := os.WriteFile(filepath.Join(dir, filename), original, 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			root := &Tileset{Root: &TileNode{Children: []*TileNode{{
+				Geohash: hash, Content: &TileContent{Uri: relativeDir + name + "?t=old"},
+			}}}}
+			changes := map[string]*TileNode{hash: {Content: &TileContent{Uri: "tiles/new.glb?t=new"}}}
+			if err := updateSplitTilesetNodes(root, changes, output, 5, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			for _, filename := range []string{"node.json", "tileset.json"} {
+				data, err := os.ReadFile(filepath.Join(dir, filename))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if filename != name {
+					if string(data) != string(original) {
+						t.Fatalf("updated unreferenced file %s", filename)
+					}
+					continue
+				}
+				var shard Tileset
+				if err := json.Unmarshal(data, &shard); err != nil {
+					t.Fatal(err)
+				}
+				if shard.Root.Content == nil || shard.Root.Content.Uri != "../../../../tiles/new.glb?t=new" {
+					t.Fatalf("updated file %s does not resolve the GLB: %+v", filename, shard.Root.Content)
+				}
+			}
+		})
 	}
 }
 

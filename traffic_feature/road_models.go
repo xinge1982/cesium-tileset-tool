@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -49,6 +50,10 @@ func ResolveModelSource(source config.TilesetSourceConfig) (string, error) {
 		}
 		switch source.Road.BuildType {
 		case string(road.BuildTypeRoadSurface), string(road.BuildTypeBarrierWave):
+		case string(road.BuildTypeRoadMarking):
+			if err := roadMarkingOptionsFromConfig(source.Road.Marking).Validate(); err != nil {
+				return "", fmt.Errorf("source %s: %w", source.ID, err)
+			}
 		default:
 			return "", fmt.Errorf("unsupported road buildType %q", source.Road.BuildType)
 		}
@@ -107,28 +112,36 @@ type roadFeatureReadOptions struct {
 
 type roadFeatureLoader func(context.Context, config.TableConfig, *config.GeneratedRoadConfig, roadFeatureReadOptions) (*geojson.FeatureCollection, error)
 
+type roadExternalLayout struct {
+	tileset    *Tileset
+	splitLevel int
+	timestamp  string
+	children   []*TileNode
+	count      int
+}
+
 // Keep overlapping road exports in this process from replacing each other's models.
 var roadModelOutputMu sync.Mutex
 
 // Build GLBs for the database leaves selected by the refinement pass.
-// The caller owns the hierarchy and writes the single road tileset.json.
+// The caller owns the tileset hierarchy.
 func GenerateRoadSourceModels(ctx context.Context, db *gorm.DB, table GeoTable, leaves []*GeoHashTile, outputDirectory, bound string) (map[string]*TileNode, []GeneratedRoadOutput, error) {
 	roadModelOutputMu.Lock()
 	defer roadModelOutputMu.Unlock()
-	return generateRoadSourceModelsFromDB(ctx, db, table, leaves, outputDirectory, bound)
+	return generateRoadSourceModelsFromDB(ctx, db, table, leaves, outputDirectory, bound, nil)
 }
 
-func generateRoadSourceModelsFromDB(ctx context.Context, db *gorm.DB, table GeoTable, leaves []*GeoHashTile, outputDirectory, bound string) (map[string]*TileNode, []GeneratedRoadOutput, error) {
+func generateRoadSourceModelsFromDB(ctx context.Context, db *gorm.DB, table GeoTable, leaves []*GeoHashTile, outputDirectory, bound string, layout *roadExternalLayout) (map[string]*TileNode, []GeneratedRoadOutput, error) {
 	if db == nil {
 		return nil, nil, fmt.Errorf("road generation database is nil")
 	}
-	return generateRoadSourceModels(ctx, table, leaves, outputDirectory, bound, func(ctx context.Context, t config.TableConfig, options *config.GeneratedRoadConfig, readOptions roadFeatureReadOptions) (*geojson.FeatureCollection, error) {
+	return generateRoadSourceModels(ctx, table, leaves, outputDirectory, bound, layout, func(ctx context.Context, t config.TableConfig, options *config.GeneratedRoadConfig, readOptions roadFeatureReadOptions) (*geojson.FeatureCollection, error) {
 		return readRoadFeatureCollection(ctx, db, t, options, readOptions)
 	})
 }
 
 // Load complete features intersecting the requested range, then clip meshes at leaf edges.
-func generateRoadSourceModels(ctx context.Context, table GeoTable, leaves []*GeoHashTile, outputDirectory, bound string, load roadFeatureLoader) (map[string]*TileNode, []GeneratedRoadOutput, error) {
+func generateRoadSourceModels(ctx context.Context, table GeoTable, leaves []*GeoHashTile, outputDirectory, bound string, layout *roadExternalLayout, load roadFeatureLoader) (map[string]*TileNode, []GeneratedRoadOutput, error) {
 	sources, err := roadModelSources(table)
 	if err != nil {
 		return nil, nil, err
@@ -216,37 +229,84 @@ func generateRoadSourceModels(ctx context.Context, table GeoTable, leaves []*Geo
 			}
 			sourceLog.Infof("Road centerlines read: features=%d elapsed=%s", count, time.Since(centerlineStarted).Round(time.Millisecond))
 		}
+		var surfaces *geojson.FeatureCollection
+		if options.BuildType == string(road.BuildTypeRoadMarking) && options.Marking.SurfaceTable != nil {
+			surfaceStarted := time.Now()
+			surfaceTable := *options.Marking.SurfaceTable
+			sourceLog.Infof("Reading marking elevation surfaces: surface_table=%s", surfaceTable.Name)
+			surfaces, err = load(ctx, surfaceTable, nil, readOptions)
+			if err != nil {
+				return nil, nil, fmt.Errorf("load marking surface table %s: %w", surfaceTable.Name, err)
+			}
+			count := 0
+			if surfaces != nil {
+				count = len(surfaces.Features)
+			}
+			sourceLog.Infof("Marking elevation surfaces read: features=%d elapsed=%s", count, time.Since(surfaceStarted).Round(time.Millisecond))
+		}
 		p := options.Posts
 		materials, overrides := roadMaterialOptionsFromConfig(options)
 		buildStarted := time.Now()
 		sourceLog.Infof("Building road models: target_tiles=%d", len(hashes))
 		sourceDir := fmt.Sprintf("source-%d", i)
-		result, err := road.BuildRoadModelSlices(ctx, road.RoadModelInput{Features: collection, Centerlines: centerlines}, road.RoadModelOptions{
-			BuildType: road.BuildType(options.BuildType), OutputDir: filepath.Join(stagingDir, sourceDir),
+		sourceOutput := filepath.Join(stagingDir, sourceDir)
+		result, err := road.BuildRoadModelSlices(ctx, road.RoadModelInput{Features: collection, Centerlines: centerlines, Surfaces: surfaces}, road.RoadModelOptions{
+			BuildType: road.BuildType(options.BuildType), OutputDir: sourceOutput,
 			Geohashes: hashes, ModelsOnly: true, IntersectBound: &bounds, TexturePath: options.TexturePath, Materials: materials, MaterialOverrides: overrides,
 			WaveSubtype: options.WaveSubtype, WaveSubtypeField: options.WaveSubtypeField, WaveSubtypeMapping: options.WaveSubtypeMapping,
-			Posts: roadcommon.GuardrailPostOptions{Diameter: p.Diameter, TopAboveBoardCenter: p.TopAboveBoardCenter, Height: p.Height, Spacing: p.Spacing, LateralOffset: p.LateralOffset, RadialSegments: p.RadialSegments},
+			Posts:   roadcommon.GuardrailPostOptions{Diameter: p.Diameter, TopAboveBoardCenter: p.TopAboveBoardCenter, Height: p.Height, Spacing: p.Spacing, LateralOffset: p.LateralOffset, RadialSegments: p.RadialSegments},
+			Marking: roadMarkingOptionsFromConfig(options.Marking),
 		})
 		if err != nil {
 			return nil, nil, fmt.Errorf("generate %s geometry: %w", source.Table.Name, err)
 		}
 		var glbBytes int64
+		sourceLeaves := make(map[string]*TileNode, len(result.Tiles))
 		for _, built := range result.Tiles {
 			glbBytes += int64(built.GLBBytes)
 			leaf, ok := byHash[built.Geohash]
 			if !ok {
 				return nil, nil, fmt.Errorf("generator returned non-database leaf %s", built.Geohash)
 			}
-			relative, err := filepath.Rel(stagingDir, built.GLBPath)
-			if err != nil {
+			relative := geohashOutputPath(tileModelRootDir, built.Geohash, filepath.Base(built.GLBPath))
+			destination := filepath.Join(sourceOutput, filepath.FromSlash(relative))
+			if err := os.MkdirAll(filepath.Dir(destination), 0755); err != nil {
 				return nil, nil, err
+			}
+			if err := os.Rename(built.GLBPath, destination); err != nil {
+				return nil, nil, fmt.Errorf("move road model to %s: %w", destination, err)
+			}
+			if err := os.Remove(filepath.Dir(built.GLBPath)); err != nil {
+				return nil, nil, fmt.Errorf("remove flat road tile directory: %w", err)
 			}
 			node := nodes[built.Geohash]
 			if node == nil {
 				node = &TileNode{Geohash: leaf.Geohash, Level: leaf.Level, Refine: "ADD"}
 				nodes[built.Geohash] = node
 			}
-			node.Children = append(node.Children, buildGeneratedRoadLODChain(filepath.ToSlash(relative), built.Box, built.Transform, levels, built.Geohash, i))
+			if layout != nil {
+				chain := buildGeneratedRoadLODChain(relative, built.Box, built.Transform, levels, built.Geohash, i)
+				sourceLeaves[built.Geohash] = &TileNode{Geohash: leaf.Geohash, Level: leaf.Level, Refine: "ADD", Children: []*TileNode{chain}}
+			} else {
+				chain := buildGeneratedRoadLODChain(path.Join(sourceDir, relative), built.Box, built.Transform, levels, built.Geohash, i)
+				node.Children = append(node.Children, chain)
+			}
+		}
+		if layout != nil && len(sourceLeaves) > 0 {
+			root := buildGeohashHierarchy(sourceLeaves, roadGeometricErrorBase(levels))
+			sourceTileset := *layout.tileset
+			sourceTileset.Root = root
+			count, err := writeExternalTilesetsMatching(&sourceTileset, sourceOutput, layout.timestamp, func(node *TileNode) bool {
+				// Adaptive leaves can end before the configured split level.
+				return node.Level == layout.splitLevel || (node.Level < layout.splitLevel &&
+					len(node.Children) == 1 && node.Children[0].Content != nil && strings.Contains(node.Children[0].Geohash, "#"))
+			})
+			if err != nil {
+				return nil, nil, fmt.Errorf("write road subtilesets for %s: %w", source.Table.Name, err)
+			}
+			rebaseTileContentURIs(root, sourceDir)
+			layout.children = append(layout.children, root.Children...)
+			layout.count += count
 		}
 		outputs = append(outputs, GeneratedRoadOutput{SourceID: source.ID, Table: source.Table.Name, BuildType: options.BuildType, Tiles: len(result.Tiles), SourceInstances: result.SourceInstances, GLBBytes: glbBytes})
 		sourceLog.Infof("Road source complete: written_tiles=%d/%d source_instances=%d glb_bytes=%d build_elapsed=%s total_elapsed=%s",
@@ -262,6 +322,14 @@ func generateRoadSourceModels(ctx context.Context, table GeoTable, leaves []*Geo
 	log.Infof("Road model generation complete: sources_with_data=%d/%d populated_leaves=%d/%d elapsed=%s",
 		len(outputs), len(sources), len(nodes), len(hashes), time.Since(started).Round(time.Millisecond))
 	return nodes, outputs, nil
+}
+
+func roadMarkingOptionsFromConfig(marking config.GeneratedRoadMarkingConfig) road.RoadMarkingOptions {
+	return road.RoadMarkingOptions{
+		Width: marking.Width, Height: marking.Height, WidthField: marking.WidthField,
+		ColorField: marking.ColorField, DashPatternField: marking.DashPatternField,
+		StartOffsetField: marking.StartOffsetField, RoadIDField: marking.RoadIDField,
+	}
 }
 
 // Remove the last build's directories from the published path before installing

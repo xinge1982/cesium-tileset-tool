@@ -113,7 +113,6 @@ func BuildRoadSurfaceGeohashSlices(roads, centerlines *geojson.FeatureCollection
 		}
 		return nil, fmt.Errorf("no complete road surface features")
 	}
-	result := &RoadSurfaceGeohashResult{}
 	base, region, err := calcTileContextFromFeatureCollections(roads, centerlines)
 	if err != nil {
 		return nil, fmt.Errorf("road surface geohash slices: %w", err)
@@ -138,7 +137,6 @@ func BuildRoadSurfaceGeohashSlices(roads, centerlines *geojson.FeatureCollection
 	}
 	features := RoadSurfaceFeaturesFromGeoJSON(roads, opt.TexturePath)
 	sourceMeshes := make([][]common.RoadSurfaceMesh, len(features))
-	originalArea := 0.0
 	lastUpdate := time.Now()
 	for i := range features {
 		features[i].Material = material
@@ -154,15 +152,33 @@ func BuildRoadSurfaceGeohashSlices(roads, centerlines *geojson.FeatureCollection
 		if err != nil {
 			return nil, fmt.Errorf("road %d: %v", i, err)
 		}
-		for _, mesh := range sourceMeshes[i] {
-			originalArea += roadSliceMeshArea(mesh)
-		}
 
 		if time.Since(lastUpdate) >= 500*time.Millisecond || i+1 == len(features) {
 			log.Printf("Features Progress: %d/%d (%.1f%%)", i+1, len(features), float64(i+1)*100/float64(len(features)))
 			lastUpdate = time.Now()
 		}
 	}
+	result, err := writeRoadGeohashSlices(builder, features, sourceMeshes, opt, precision, len(centerlines.Features), "surface.glb")
+	if err != nil {
+		return nil, err
+	}
+	result.RoadCount = len(roads.Features)
+	return result, nil
+}
+
+// Clip source meshes and write GLBs using a shared source frame for all leaves.
+func writeRoadGeohashSlices(builder *RoadTileBuilder, features []SurfaceFeature, sourceMeshes [][]common.RoadSurfaceMesh,
+	opt RoadSurfaceGeohashOptions, precision, centerlineCount int, glbName string,
+) (*RoadSurfaceGeohashResult, error) {
+	base, region := builder.ctx.BasePoint, builder.ctx.Region
+	result := &RoadSurfaceGeohashResult{}
+	var originalArea float64
+	for _, meshes := range sourceMeshes {
+		for _, mesh := range meshes {
+			originalArea += roadSliceMeshArea(mesh)
+		}
+	}
+	lastUpdate := time.Now()
 	if originalArea <= 0 {
 		return nil, fmt.Errorf("source road mesh is empty")
 	}
@@ -178,11 +194,11 @@ func BuildRoadSurfaceGeohashSlices(roads, centerlines *geojson.FeatureCollection
 	}
 	frame, err := aabb.NewENUFrame(base[0], base[1], base[2])
 	if err != nil {
-		return nil, fmt.Errorf("road surface geohash slices: %w", err)
+		return nil, fmt.Errorf("road geohash slices: %w", err)
 	}
 	outDir := opt.OutputDir
 	if err := os.MkdirAll(outDir, 0755); err != nil {
-		return nil, fmt.Errorf("road surface geohash slices: %w", err)
+		return nil, fmt.Errorf("road geohash slices: %w", err)
 	}
 	root := tilesetJSON{Asset: tilesetAsset{Version: "1.1"}, GeometricError: 100, Root: tilesetRoot{Refine: "ADD", GeometricError: 100}}
 	transform := cesium.GenerateTransformMatrixUP(base[0], base[1], base[2], 0)
@@ -213,7 +229,7 @@ func BuildRoadSurfaceGeohashSlices(roads, centerlines *geojson.FeatureCollection
 		doc := gltf.NewDocument()
 		tileRuntime, err := builder.newRuntime(doc)
 		if err != nil {
-			return nil, fmt.Errorf("road surface geohash slices: %w", err)
+			return nil, fmt.Errorf("road geohash slices: %w", err)
 		}
 		primitives := []*gltf.Primitive{}
 		for candidate := 0; candidate < len(candidates); {
@@ -225,7 +241,7 @@ func BuildRoadSurfaceGeohashSlices(roads, centerlines *geojson.FeatureCollection
 				mesh := sourceMeshes[i][ref.mesh]
 				cut, err := common.ClipRoadSurfaceMesh(mesh, boundary)
 				if err != nil {
-					return nil, fmt.Errorf("road surface geohash slices: %w", err)
+					return nil, fmt.Errorf("road geohash slices: %w", err)
 				}
 				if len(cut.Indices) == 0 {
 					continue
@@ -257,7 +273,7 @@ func BuildRoadSurfaceGeohashSlices(roads, centerlines *geojson.FeatureCollection
 			}
 			prs, err := tileRuntime.Meshes.WriteRoadSurfaceMeshes(features[i], clipped)
 			if err != nil {
-				return nil, fmt.Errorf("road surface geohash slices: %w", err)
+				return nil, fmt.Errorf("road geohash slices: %w", err)
 			}
 			primitives = append(primitives, prs...)
 		}
@@ -265,15 +281,15 @@ func BuildRoadSurfaceGeohashSlices(roads, centerlines *geojson.FeatureCollection
 			continue
 		}
 		if err := tileRuntime.Metadata.Finalize(); err != nil {
-			return nil, fmt.Errorf("road surface geohash slices: %w", err)
+			return nil, fmt.Errorf("road geohash slices: %w", err)
 		}
 		primitives, err = mergePrimitivesByBatch(doc, primitives)
 		if err != nil {
-			return nil, fmt.Errorf("road surface geohash slices: %w", err)
+			return nil, fmt.Errorf("road geohash slices: %w", err)
 		}
 		appendPrimitivesAsMesh(doc, primitives)
 		if err := CompactDocument(doc); err != nil {
-			return nil, fmt.Errorf("road surface geohash slices: %w", err)
+			return nil, fmt.Errorf("road geohash slices: %w", err)
 		}
 		if len(doc.Meshes) == 0 || doc.Extensions["EXT_structural_metadata"] == nil {
 			return nil, fmt.Errorf("missing geometry or feature metadata")
@@ -282,19 +298,19 @@ func BuildRoadSurfaceGeohashSlices(roads, centerlines *geojson.FeatureCollection
 		encoder := gltf.NewEncoder(&buffer)
 		encoder.AsBinary = true
 		if err := encoder.Encode(doc); err != nil {
-			return nil, fmt.Errorf("road surface geohash slices: %w", err)
+			return nil, fmt.Errorf("road geohash slices: %w", err)
 		}
 		tileDir := filepath.Join(outDir, "tiles", hash)
 		if err := os.MkdirAll(tileDir, 0755); err != nil {
-			return nil, fmt.Errorf("road surface geohash slices: %w", err)
+			return nil, fmt.Errorf("road geohash slices: %w", err)
 		}
-		glbPath := filepath.Join(tileDir, "surface.glb")
+		glbPath := filepath.Join(tileDir, glbName)
 		if err := os.WriteFile(glbPath, buffer.Bytes(), 0644); err != nil {
-			return nil, fmt.Errorf("road surface geohash slices: %w", err)
+			return nil, fmt.Errorf("road geohash slices: %w", err)
 		}
 		// Bounds come from the exact vertices written above; no GLB decode/readback is needed.
 		b := buildTilesetBox(localMin, localMax, TilesetBuildOptions{PaddingX: 5, PaddingZ: 5, PaddingY: 2, MinPaddingXZ: 12, MinPaddingY: 6, PaddingRatioXZ: .03, PaddingRatioY: .2})
-		root.Root.Children = append(root.Root.Children, tilesetRoot{BoundingVolume: tilesetBoundingVolume{Box: b}, Refine: "ADD", Content: &tilesetContent{URI: "tiles/" + hash + "/surface.glb"}})
+		root.Root.Children = append(root.Root.Children, tilesetRoot{BoundingVolume: tilesetBoundingVolume{Box: b}, Refine: "ADD", Content: &tilesetContent{URI: "tiles/" + hash + "/" + glbName}})
 		for axis := 0; axis < 3; axis++ {
 			lo, hi := b[axis]-b[3+axis*4], b[axis]+b[3+axis*4]
 			if !haveBounds || lo < outputMin[axis] {
@@ -316,13 +332,13 @@ func BuildRoadSurfaceGeohashSlices(roads, centerlines *geojson.FeatureCollection
 	}
 	log.Infof("Road slice candidates: %d/%d mesh-cell pairs; hashStageTime=%s", candidateMeshes, int64(len(meshIndex.items))*int64(len(hashes)), time.Since(hashStarted))
 	if tileCount == 0 && !opt.ModelsOnly {
-		return nil, fmt.Errorf("no nonempty road surface tiles generated")
+		return nil, fmt.Errorf("no nonempty road tiles generated")
 	}
 	// The projected cells must partition the source mesh without area loss/overlap.
 	if opt.Geohashes == nil && math.Abs(clippedArea-originalArea)/originalArea > 1e-5 {
 		return nil, fmt.Errorf("area mismatch: source=%f sliced=%f", originalArea, clippedArea)
 	}
-	result.RoadCount, result.CenterlineCount = len(roads.Features), len(centerlines.Features)
+	result.RoadCount, result.CenterlineCount = len(features), centerlineCount
 	result.SourceArea, result.SlicedArea, result.SplitRoad = originalArea, clippedArea, splitRoad
 	if opt.ModelsOnly {
 		return result, nil
@@ -335,16 +351,13 @@ func BuildRoadSurfaceGeohashSlices(roads, centerlines *geojson.FeatureCollection
 	root.Root.BoundingVolume.Box = b
 	data, err := json.MarshalIndent(root, "", "  ")
 	if err != nil {
-		return nil, fmt.Errorf("road surface geohash slices: %w", err)
+		return nil, fmt.Errorf("road geohash slices: %w", err)
 	}
 	path := filepath.Join(outDir, "tileset.json")
 	if err := os.WriteFile(path, data, 0644); err != nil {
-		return nil, fmt.Errorf("road surface geohash slices: %w", err)
+		return nil, fmt.Errorf("road geohash slices: %w", err)
 	}
 	result.TilesetPath = path
-	result.RoadCount = len(features)
-	result.CenterlineCount = len(centerlines.Features)
-	result.SourceArea, result.SlicedArea = originalArea, clippedArea
 	result.SplitRoad = splitRoad
 	return result, nil
 }

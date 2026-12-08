@@ -17,6 +17,7 @@ import (
 type RoadModelInput struct {
 	Features    *geojson.FeatureCollection
 	Centerlines *geojson.FeatureCollection
+	Surfaces    *geojson.FeatureCollection // Optional elevation reference for markings.
 }
 
 // Select a road generator independently of pre-existing device/building GLBs.
@@ -41,6 +42,7 @@ type RoadModelOptions struct {
 	Posts              common.GuardrailPostOptions
 	Chains             common.SidewallChainOptions
 	BuildOptions       *BuildOptions
+	Marking            RoadMarkingOptions
 }
 
 // Return generated GLB leaves, optionally with a standalone tileset.
@@ -74,6 +76,12 @@ func BuildRoadModelSlices(ctx context.Context, input RoadModelInput, opt RoadMod
 			return nil, err
 		}
 		result, err := BuildRoadSurfaceGeohashSlices(input.Features, input.Centerlines, RoadSurfaceGeohashOptions{OutputDir: opt.OutputDir, Precision: opt.Precision, Geohashes: opt.Geohashes, ModelsOnly: opt.ModelsOnly, IntersectBound: opt.IntersectBound, Bound: opt.Bound, TexturePath: opt.TexturePath, Materials: opt.Materials, MaterialOverrides: opt.MaterialOverrides, BuildOptions: opt.BuildOptions})
+		if err != nil {
+			return nil, err
+		}
+		path, tiles = result.TilesetPath, result.Tiles
+	case BuildTypeRoadMarking:
+		result, err := buildRoadMarkingGeohashSlices(ctx, input, opt)
 		if err != nil {
 			return nil, err
 		}
