@@ -71,7 +71,7 @@ Tilesets:
         road:
           buildType: road_surface
           batchSize: 100
-          precision: 6
+          precision: 5
           materials:
             top:
               texturePath: networks/texture/road/lm.jpeg
@@ -165,6 +165,59 @@ Tilesets:
         table:
           schema: public
           name: hdpsidewall
+          primaryKey: id
+          geometryField: geom
+
+        fields:
+          - name: id
+            label: 编号
+            list: true
+            search: true
+            editable: false
+            submit: true
+
+          - name: bz
+            label: 修改原因
+            detail: true
+            list: true
+            search: true
+            editable: false
+            submit: true
+
+          - name: geom
+            label: 位置
+            detail: true
+            list: false
+            search: false
+            editable: false
+            storage:
+              type: geom
+              column: geom
+
+      - id: road-markings
+        modelSource: generated-road
+        road:
+          buildType: road_marking
+          marking:
+            width: 0.15
+            height: 0.05
+            widthField: bxkd
+            colorField: ys
+            dashPatternField: bxbl
+            startOffsetField: startoffset
+            roadIDField: ldid
+
+        match:
+          operator: prefix
+          value: hd_401_bx
+
+        keyMapping:
+          operator: removePrefix
+          value: hd_401_bx.
+
+        table:
+          schema: public
+          name: hd_401_bx
           primaryKey: id
           geometryField: geom
 
