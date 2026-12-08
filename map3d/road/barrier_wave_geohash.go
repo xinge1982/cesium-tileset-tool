@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"time"
 
 	"cesium-tileset-tool/cesium"
 	"cesium-tileset-tool/map3d/road/common"
@@ -14,6 +15,7 @@ import (
 	"github.com/mmcloughlin/geohash"
 	"github.com/qmuntal/gltf"
 	"github.com/qmuntal/gltf/modeler"
+	log "github.com/sirupsen/logrus"
 )
 
 // Configure adaptive leaves or standalone fixed-precision slices in a shared frame.
@@ -83,6 +85,8 @@ func BuildBarrierWaveGeohashSlices(features []LineFeature, opt BarrierWaveGeohas
 		}
 	}
 	if !opt.DisableChains {
+		chainStarted := time.Now()
+		log.Infof("Preparing guardrail chains: features=%d", len(features))
 		coordinates, err := common.NewCoordinatePipeline(ctx)
 		if err != nil {
 			return nil, err
@@ -91,6 +95,7 @@ func BuildBarrierWaveGeohashSlices(features []LineFeature, opt BarrierWaveGeohas
 		if err != nil {
 			return nil, err
 		}
+		log.Infof("Guardrail chains prepared: features=%d elapsed=%s", len(features), time.Since(chainStarted).Round(time.Millisecond))
 	}
 	if opt.IntersectBound != nil {
 		selected := []LineFeature{}
@@ -132,6 +137,8 @@ func BuildBarrierWaveGeohashSlices(features []LineFeature, opt BarrierWaveGeohas
 		return nil, err
 	}
 	builder.AddLineFeatures(features...)
+	meshStarted := time.Now()
+	log.Infof("Building guardrail source mesh: features=%d", len(features))
 	source, primitives, err := builder.BuildDocument()
 	if err != nil {
 		return nil, err
@@ -158,6 +165,8 @@ func BuildBarrierWaveGeohashSlices(features []LineFeature, opt BarrierWaveGeohas
 			result.SourceInstances += len(tr)
 		}
 	}
+	log.Infof("Guardrail source mesh ready: primitives=%d support_instances=%d elapsed=%s",
+		len(primitives), result.SourceInstances, time.Since(meshStarted).Round(time.Millisecond))
 	frame, err := aabb.NewENUFrame(ctx.BasePoint[0], ctx.BasePoint[1], ctx.BasePoint[2])
 	if err != nil {
 		return nil, err
@@ -172,6 +181,8 @@ func BuildBarrierWaveGeohashSlices(features []LineFeature, opt BarrierWaveGeohas
 	}
 	// Compute ownership once; do not rescan every cell for every source instance
 	// while building each output tile.
+	ownershipStarted := time.Now()
+	log.Infof("Assigning guardrail supports: instances=%d target_tiles=%d", result.SourceInstances, len(cells))
 	owners := make(map[int][]int)
 	for nodeIndex, node := range source.Nodes {
 		translations, _, _, _, instanced, err := readInstancedNodeAttributes(source, node)
@@ -193,12 +204,20 @@ func BuildBarrierWaveGeohashSlices(features []LineFeature, opt BarrierWaveGeohas
 	if err != nil {
 		return nil, err
 	}
+	log.Infof("Guardrail prepared for slicing: target_tiles=%d elapsed=%s", len(cells), time.Since(ownershipStarted).Round(time.Millisecond))
 	root := tilesetJSON{Asset: tilesetAsset{Version: "1.1"}, GeometricError: 100, Root: tilesetRoot{GeometricError: 100, Refine: "ADD"}}
 	transform := cesium.GenerateTransformMatrixUP(ctx.BasePoint[0], ctx.BasePoint[1], ctx.BasePoint[2], 0)
 	root.Root.Transform = append([]float64(nil), transform[:]...)
 	var lo, hi [3]float64
 	haveBounds := false
+	sliceStarted := time.Now()
+	lastProgress := sliceStarted
 	for cellIndex, cell := range cells {
+		if now := time.Now(); now.Sub(lastProgress) >= 2*time.Second {
+			log.Infof("Guardrail tile progress: processed=%d/%d written=%d current_geohash=%s elapsed=%s",
+				cellIndex, len(cells), len(result.Tiles), cell.hash, now.Sub(sliceStarted).Round(time.Millisecond))
+			lastProgress = now
+		}
 		doc := gltf.NewDocument()
 		if err := gltf.NewDecoder(bytes.NewReader(encoded)).Decode(doc); err != nil {
 			return nil, err
@@ -342,6 +361,8 @@ func BuildBarrierWaveGeohashSlices(features []LineFeature, opt BarrierWaveGeohas
 	if result.SourceArea <= 0 || (opt.Geohashes == nil && math.Abs(result.SourceArea-result.SlicedArea)/result.SourceArea > 1e-5) {
 		return nil, fmt.Errorf("rail area changed: %f -> %f", result.SourceArea, result.SlicedArea)
 	}
+	log.Infof("Guardrail tile slicing complete: processed=%d/%d written=%d support_instances=%d elapsed=%s",
+		len(cells), len(cells), len(result.Tiles), result.SlicedInstances, time.Since(sliceStarted).Round(time.Millisecond))
 	if opt.ModelsOnly {
 		return result, nil
 	}
