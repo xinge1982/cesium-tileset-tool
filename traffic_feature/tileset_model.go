@@ -897,6 +897,10 @@ func generateAllGeoHashTile(db *gorm.DB, configName, partitionTable, tilesetsFol
 	if errSources != nil {
 		return nil, errSources
 	}
+	if len(roadSources) > 0 {
+		roadModelOutputMu.Lock()
+		defer roadModelOutputMu.Unlock()
+	}
 
 	if db == nil {
 		dbc := pg.GetConn(configName)
@@ -964,7 +968,7 @@ func generateAllGeoHashTile(db *gorm.DB, configName, partitionTable, tilesetsFol
 	var jobStats []tileGenerationStats
 	var errG error
 	if len(roadSources) > 0 {
-		tilesByGeohash, report.GeneratedRoads, errG = GenerateRoadSourceModels(context.Background(), db, geoTable, leafTiles, tilesetsFolder, boundStr)
+		tilesByGeohash, report.GeneratedRoads, errG = generateRoadSourceModelsFromDB(context.Background(), db, geoTable, leafTiles, tilesetsFolder, boundStr)
 		// All levels reference the same generated files; count disk output only once.
 		for _, output := range report.GeneratedRoads {
 			for i := range report.LOD {
