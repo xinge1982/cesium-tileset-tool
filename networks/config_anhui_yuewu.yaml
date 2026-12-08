@@ -1,0 +1,206 @@
+Desc: sw_cs_anhui_1118
+Bound: 115.7442,30.7851,116.3755,30.8859
+
+Postgres:
+  Host: ${POSTGRES_HOST}
+  Port: ${POSTGRES_PORT}
+  User: ${POSTGRES_USER}
+  Pass: ${POSTGRES_PASSWORD}
+  DbName: sw_cs_anhui_1118
+  Schema: public
+
+Minio:
+  BucketPrefix: sw_cs_anhui_1118
+
+MinioOutput:
+  Host: ${MINIO_OUTPUT_HOST}
+  Port: ${MINIO_OUTPUT_PORT}
+  AccessKey: ${MINIO_OUTPUT_ACCKEY}
+  SecretKey: ${MINIO_OUTPUT_SECKEY}
+  Bucket: anhui-yuewu-2026
+  PicBucket: anhui-yuewu-2026/images
+  BaseModelBucket: models/baseModels
+  PoleGltfBucket: anhui-yuewu-2026/models/pole_gltf
+  GantryGltfBucket: models/baseModels
+  SignGltfBucket: anhui-yuewu-2026/models/sign
+  DeviceGltfBucket: models/baseModels
+
+Tilesets:
+  roadsurface:
+    name: 道路面
+    url: /tilesets/roadsurface/tileset.json
+    type: road_surface
+    enabled: true
+    maintainable: true
+    order: 6
+    partition:
+      table: t_tileset_partition_roadsurface
+    feature:
+      idField: id
+      sourceField: id
+    lod:
+      # 道路各级复用现场生成的 GLB；geometricError 控制替换阈值，暂不简化网格。
+      # modelFolder、localFirst、minioFallback 仅用于已有模型，道路源不读取这些目录或 MinIO。
+      enabled: true
+
+      # 远距离道路内容
+      lod0:
+        modelFolder: lod0
+        geometricError: 120.0
+
+      # 中远距离替换阈值
+      lod1:
+        modelFolder: lod1
+        geometricError: 35.0
+
+      # 近距离替换阈值
+      lod2:
+        modelFolder: lod2
+        geometricError: 7.0
+
+      # 最近距离：终端内容误差为 0
+      lod3:
+        modelFolder: lod3
+        geometricError: 0
+        localFirst: true
+        minioFallback: true
+    sources:
+      - id: dlm
+        name: 道路面
+
+        road:
+          buildType: road_surface
+          batchSize: 100
+          precision: 6
+          materials:
+            top:
+              texturePath: networks/texture/road/lm.jpeg
+          centerlineTable:
+            name: hdroad1117
+            primaryKey: hroad_id
+
+        match:
+          operator: prefix
+          value: hd_424_dlm
+
+        keyMapping:
+          operator: removePrefix
+          value: hd_424_dlm.
+
+        table:
+          schema: public
+          name: hd_424_dlm
+          primaryKey: id
+          geometryField: geom
+
+        fields:
+          - name: id
+            label: 编号
+            list: true
+            search: true
+            editable: false
+            submit: true
+
+          - name: name_bm
+            label: 名称
+            detail: true
+            list: true
+            search: true
+            editable: true
+            submit: true
+
+          - name: bz
+            label: 修改原因
+            detail: true
+            list: true
+            search: true
+            editable: true
+            submit: true
+            storage:
+              type: varchar
+              column: bz
+              autoCreate: true
+
+          - name: geom
+            label: 道路面范围
+            detail: true
+            list: false
+            search: false
+            editable: false
+            storage:
+              type: geom
+              column: geom
+
+      - id: side_wall
+        name: 护栏路缘石
+
+        road:
+          buildType: barrier_wave
+          batchSize: 100
+          precision: 6
+          materials:
+            rail:
+              color: "#B8BDC5"
+            post:
+              color: "#8D949C"
+          materialOverrides:
+            wave_three:
+              rail:
+                color: "#B8BDC5"
+            wave_nose_end:
+              rail:
+                texturePath: networks/texture/road/bd_01.png
+          centerlineTable:
+            name: hdroad1117
+            primaryKey: hroad_id
+
+        match:
+          operator: prefix
+          value: hdpsidewall
+
+        keyMapping:
+          operator: removePrefix
+          value: hdpsidewall.
+
+        table:
+          schema: public
+          name: hdpsidewall
+          primaryKey: id
+          geometryField: geom
+
+        fields:
+          - name: id
+            label: 编号
+            list: true
+            search: true
+            editable: false
+            submit: true
+
+          - name: bz
+            label: 修改原因
+            detail: true
+            list: true
+            search: true
+            editable: false
+            submit: true
+
+          - name: geom
+            label: 位置
+            detail: true
+            list: false
+            search: false
+            editable: false
+            storage:
+              type: geom
+              column: geom
+
+ImageTile: https://webst01.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=6&x={x}&y={y}&z={z}
+
+NetworkFolder: ./networks/network_anhui_yuewu_2026
+
+PhotoFileList:
+  LeftSideTable: aa_qj_3
+  RightSideTable: aa_qj_4
+  ImageSortField: timestamp
+  ImageUrlField: url
+  ImageUrlPath: http://tileset.amap3d.online:35005/anhui/photo/
