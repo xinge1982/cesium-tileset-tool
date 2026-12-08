@@ -14,6 +14,7 @@ import (
 	roadsubgradeplugin "cesium-tileset-tool/map3d/road/plugins/road_subgrade"
 	roadsurfaceplugin "cesium-tileset-tool/map3d/road/plugins/road_surface"
 	roadtollisland "cesium-tileset-tool/map3d/road/plugins/road_toll_island"
+	"encoding/json"
 	"fmt"
 
 	"strconv"
@@ -233,6 +234,10 @@ func featureFieldFloat32(fields FeatureFields, key string) float32 {
 		return float32(x)
 	case int64:
 		return float32(x)
+	case json.Number:
+		if f, err := strconv.ParseFloat(string(x), 32); err == nil {
+			return float32(f)
+		}
 	case string:
 		f, err := strconv.ParseFloat(strings.TrimSpace(x), 32)
 		if err == nil {
@@ -261,6 +266,10 @@ func featureFieldInt64(fields FeatureFields, key string) int64 {
 		return int64(x)
 	case float64:
 		return int64(x)
+	case json.Number:
+		if n, err := x.Int64(); err == nil {
+			return n
+		}
 	case string:
 		n, err := strconv.ParseInt(strings.TrimSpace(x), 10, 64)
 		if err == nil {

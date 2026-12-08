@@ -135,6 +135,19 @@ type GeneratedRoadConfig struct {
 	FilterField        string                                            `yaml:"filterField" json:"filterField"`
 	FilterValues       []string                                          `yaml:"filterValues" json:"filterValues"`
 	Posts              GeneratedRoadPostConfig                           `yaml:"posts" json:"posts"`
+	Marking            GeneratedRoadMarkingConfig                        `yaml:"marking,omitempty" json:"marking,omitempty"`
+}
+
+// Configure line markings; dimensions are in metres.
+type GeneratedRoadMarkingConfig struct {
+	Width            float32      `yaml:"width,omitempty" json:"width,omitempty"`
+	Height           float32      `yaml:"height,omitempty" json:"height,omitempty"`
+	WidthField       string       `yaml:"widthField,omitempty" json:"widthField,omitempty"`
+	ColorField       string       `yaml:"colorField,omitempty" json:"colorField,omitempty"`
+	DashPatternField string       `yaml:"dashPatternField,omitempty" json:"dashPatternField,omitempty"`
+	StartOffsetField string       `yaml:"startOffsetField,omitempty" json:"startOffsetField,omitempty"`
+	RoadIDField      string       `yaml:"roadIDField,omitempty" json:"roadIDField,omitempty"`
+	SurfaceTable     *TableConfig `yaml:"surfaceTable,omitempty" json:"surfaceTable,omitempty"`
 }
 
 // Describe the texture or color used by a named road model part.

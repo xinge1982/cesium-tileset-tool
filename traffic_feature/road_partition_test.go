@@ -175,6 +175,80 @@ func TestGenerateAllGeoHashTileRoadExport(t *testing.T) {
 	testGenerateAllRoadLODExport(t, config.TilesetLODConfig{})
 }
 
+func TestGenerateAllGeoHashTileRoadMarking(t *testing.T) {
+	db, mock := roadMockDB(t)
+	var source config.TilesetSourceConfig
+	if err := json.Unmarshal([]byte(`{
+		"id":"markings","table":{"schema":"public","name":"markings"},
+		"road":{"buildType":"road_marking","marking":{
+			"width":0.2,"height":0.08,"widthField":"line_width","dashPatternField":"pattern",
+			"roadIDField":"road_ref","surfaceTable":{"schema":"public","name":"road_faces"}
+		}}
+	}`), &source); err != nil {
+		t.Fatal(err)
+	}
+	previous := AllTiles
+	table := GeoTable{PartitionTableName: "road_parts", Threshold: 50, GeoTableNames: []string{"markings"}, TilesetSources: map[string]config.TilesetSourceConfig{"markings": source}}
+	AllTiles = []GeoTable{table}
+	t.Cleanup(func() { AllTiles = previous })
+	query, args, err := roadPartitionCountQuery(table, source, "", 6, projectBound{120, 30, 122, 32})
+	if err != nil || !strings.Contains(query, "ST_DWithin") || args[1] != "line_width" {
+		t.Fatal(query, args, err)
+	}
+	coarse := geohash.EncodeWithPrecision(31, 121, 6)
+	cell := geohash.BoundingBox(coarse)
+	x, y := cell.MaxLng, (cell.MinLat+cell.MaxLat)/2
+	neighbor := geohash.EncodeWithPrecision(y, x+.00005, 6)
+	mark := geom.NewLineString(geom.XYZ).MustSetCoords([]geom.Coord{{x - .0001, y, 1}, {x + .0001, y, 1}})
+	surface := geom.NewPolygon(geom.XYZ).MustSetCoords([][]geom.Coord{{{x - .0002, y - .0001, 10}, {x + .0002, y - .0001, 10}, {x + .0002, y + .0001, 10}, {x - .0002, y + .0001, 10}, {x - .0002, y - .0001, 10}}})
+	markingJSON, err := geojson.Marshal(mark)
+	if err != nil {
+		t.Fatal(err)
+	}
+	surfaceJSON, err := geojson.Marshal(surface)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mock.ExpectQuery(`SELECT parent.geohash, parent.level, parent.total_count`).WillReturnRows(sqlmock.NewRows([]string{"geohash", "level", "total_count"}).AddRow(coarse, 6, 1).AddRow(neighbor, 6, 1))
+	mock.ExpectQuery(`SELECT ST_AsGeoJSON.*FROM "public"."markings"`).WillReturnRows(sqlmock.NewRows([]string{"geometry", "properties", "cursor_key"}).AddRow(string(markingJSON), `{"id":1,"line_width":0.25,"pattern":"2,1","road_ref":42}`, 1))
+	mock.ExpectQuery(`SELECT ST_AsGeoJSON.*FROM "public"."road_faces"`).WillReturnRows(sqlmock.NewRows([]string{"geometry", "properties", "cursor_key"}).AddRow(string(surfaceJSON), `{"id":2,"road_id":42}`, 2))
+	dir := t.TempDir()
+	tileset, err := generateAllGeoHashTile(db, "road-test", table.PartitionTableName, dir, "120,30,122,32")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, hash := range []string{coarse, neighbor} {
+		leaf := FindNodeByGeohash(tileset.Root, hash)
+		uri := "source-0/tiles/" + hash + "/marking.glb"
+		if leaf == nil || len(leaf.Children) != 1 || leaf.Children[0].Content == nil || leaf.Children[0].Content.Uri != uri {
+			t.Fatalf("missing marking tile %s: %+v", uri, leaf)
+		}
+		path := filepath.Join(dir, filepath.FromSlash(uri))
+		raw, err := os.ReadFile(path)
+		if err != nil || !bytes.Contains(raw, []byte("road_marking_dashed")) {
+			t.Fatalf("missing dashed marking metadata in %s: %v", uri, err)
+		}
+		doc, err := gltf.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, mesh := range doc.Meshes {
+			for _, primitive := range mesh.Primitives {
+				position := doc.Accessors[primitive.Attributes[gltf.POSITION]]
+				if position.Min[1] < 10.07 || position.Max[1] > 10.09 {
+					t.Fatalf("marking did not follow the road surface: %+v", position)
+				}
+				if width := position.Max[2] - position.Min[2]; width < 0.249 || width > 0.251 {
+					t.Fatalf("expected configured width field to produce 0.25 m, got %f", width)
+				}
+			}
+		}
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Verify configured road thresholds in the actual serialized tileset and report.
 func TestGenerateAllGeoHashTileRoadConfiguredLOD(t *testing.T) {
 	t.Run("shanghai", func(t *testing.T) { testGenerateAllRoadLODExport(t, shanghaiRoadLODForTest(t)) })

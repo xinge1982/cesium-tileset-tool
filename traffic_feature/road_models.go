@@ -49,6 +49,10 @@ func ResolveModelSource(source config.TilesetSourceConfig) (string, error) {
 		}
 		switch source.Road.BuildType {
 		case string(road.BuildTypeRoadSurface), string(road.BuildTypeBarrierWave):
+		case string(road.BuildTypeRoadMarking):
+			if err := roadMarkingOptionsFromConfig(source.Road.Marking).Validate(); err != nil {
+				return "", fmt.Errorf("source %s: %w", source.ID, err)
+			}
 		default:
 			return "", fmt.Errorf("unsupported road buildType %q", source.Road.BuildType)
 		}
@@ -216,16 +220,32 @@ func generateRoadSourceModels(ctx context.Context, table GeoTable, leaves []*Geo
 			}
 			sourceLog.Infof("Road centerlines read: features=%d elapsed=%s", count, time.Since(centerlineStarted).Round(time.Millisecond))
 		}
+		var surfaces *geojson.FeatureCollection
+		if options.BuildType == string(road.BuildTypeRoadMarking) && options.Marking.SurfaceTable != nil {
+			surfaceStarted := time.Now()
+			surfaceTable := *options.Marking.SurfaceTable
+			sourceLog.Infof("Reading marking elevation surfaces: surface_table=%s", surfaceTable.Name)
+			surfaces, err = load(ctx, surfaceTable, nil, readOptions)
+			if err != nil {
+				return nil, nil, fmt.Errorf("load marking surface table %s: %w", surfaceTable.Name, err)
+			}
+			count := 0
+			if surfaces != nil {
+				count = len(surfaces.Features)
+			}
+			sourceLog.Infof("Marking elevation surfaces read: features=%d elapsed=%s", count, time.Since(surfaceStarted).Round(time.Millisecond))
+		}
 		p := options.Posts
 		materials, overrides := roadMaterialOptionsFromConfig(options)
 		buildStarted := time.Now()
 		sourceLog.Infof("Building road models: target_tiles=%d", len(hashes))
 		sourceDir := fmt.Sprintf("source-%d", i)
-		result, err := road.BuildRoadModelSlices(ctx, road.RoadModelInput{Features: collection, Centerlines: centerlines}, road.RoadModelOptions{
+		result, err := road.BuildRoadModelSlices(ctx, road.RoadModelInput{Features: collection, Centerlines: centerlines, Surfaces: surfaces}, road.RoadModelOptions{
 			BuildType: road.BuildType(options.BuildType), OutputDir: filepath.Join(stagingDir, sourceDir),
 			Geohashes: hashes, ModelsOnly: true, IntersectBound: &bounds, TexturePath: options.TexturePath, Materials: materials, MaterialOverrides: overrides,
 			WaveSubtype: options.WaveSubtype, WaveSubtypeField: options.WaveSubtypeField, WaveSubtypeMapping: options.WaveSubtypeMapping,
-			Posts: roadcommon.GuardrailPostOptions{Diameter: p.Diameter, TopAboveBoardCenter: p.TopAboveBoardCenter, Height: p.Height, Spacing: p.Spacing, LateralOffset: p.LateralOffset, RadialSegments: p.RadialSegments},
+			Posts:   roadcommon.GuardrailPostOptions{Diameter: p.Diameter, TopAboveBoardCenter: p.TopAboveBoardCenter, Height: p.Height, Spacing: p.Spacing, LateralOffset: p.LateralOffset, RadialSegments: p.RadialSegments},
+			Marking: roadMarkingOptionsFromConfig(options.Marking),
 		})
 		if err != nil {
 			return nil, nil, fmt.Errorf("generate %s geometry: %w", source.Table.Name, err)
@@ -262,6 +282,14 @@ func generateRoadSourceModels(ctx context.Context, table GeoTable, leaves []*Geo
 	log.Infof("Road model generation complete: sources_with_data=%d/%d populated_leaves=%d/%d elapsed=%s",
 		len(outputs), len(sources), len(nodes), len(hashes), time.Since(started).Round(time.Millisecond))
 	return nodes, outputs, nil
+}
+
+func roadMarkingOptionsFromConfig(marking config.GeneratedRoadMarkingConfig) road.RoadMarkingOptions {
+	return road.RoadMarkingOptions{
+		Width: marking.Width, Height: marking.Height, WidthField: marking.WidthField,
+		ColorField: marking.ColorField, DashPatternField: marking.DashPatternField,
+		StartOffsetField: marking.StartOffsetField, RoadIDField: marking.RoadIDField,
+	}
 }
 
 // Remove the last build's directories from the published path before installing

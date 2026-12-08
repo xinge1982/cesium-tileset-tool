@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"cesium-tileset-tool/config"
+	"cesium-tileset-tool/map3d/road"
 	"gorm.io/gorm"
 )
 
@@ -37,6 +38,24 @@ func roadPartitionCountQuery(table GeoTable, source config.TilesetSourceConfig, 
 		padding := math.Max(.5, offset+diameter/2+.1)
 		spatial = fmt.Sprintf("ST_DWithin(ST_Transform(t.%s,4326)::geography, p.bbox::geography, ?)", quoteIdentifier(geometry))
 		args = append(args, padding)
+	}
+	if source.Road != nil && source.Road.BuildType == string(road.BuildTypeRoadMarking) {
+		// Line joins can extend four half-widths beyond their source line.
+		marking := roadMarkingOptionsFromConfig(source.Road.Marking)
+		widthFields := marking.WidthFields()
+		widths := make([]string, 0, len(widthFields)+1)
+		for _, field := range widthFields {
+			widths = append(widths, `(SELECT CASE WHEN raw ~ ? THEN NULLIF(GREATEST(raw::double precision, 0), 0) END FROM (SELECT btrim(to_jsonb(t)->>CAST(? AS text)) AS raw) AS width_field)`)
+			args = append(args, `^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$`, field)
+		}
+		fallback := marking.Width
+		if fallback == 0 {
+			fallback = road.DefaultRoadMarkingWidth
+		}
+		widths = append(widths, "?")
+		args = append(args, float64(fallback))
+		spatial = fmt.Sprintf("ST_DWithin(ST_Transform(t.%s,4326)::geography, p.bbox::geography, 2 * COALESCE(%s))",
+			quoteIdentifier(geometry), strings.Join(widths, ", "))
 	}
 	query := fmt.Sprintf(`SELECT p.geohash, COUNT(*) AS count FROM %s AS p JOIN %s AS t
         ON %s
