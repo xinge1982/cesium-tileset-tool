@@ -391,13 +391,13 @@ func RefineUntilStable(db *gorm.DB, boundStr string, outputDirectory string) (re
 	}
 	for _, table := range AllTiles {
 		var maxSourcePrecision = 0
-		if sources, sourceErr := roadModelSources(table); sourceErr != nil {
+		sources, sourceErr := roadModelSources(table)
+		if sourceErr != nil {
 			return sourceErr
-		} else {
-			for _, source := range sources {
-				if source.Road != nil && source.Road.Precision > maxSourcePrecision {
-					maxSourcePrecision = source.Road.Precision
-				}
+		}
+		for _, source := range sources {
+			if source.Road.Precision > maxSourcePrecision {
+				maxSourcePrecision = source.Road.Precision
 			}
 		}
 		if maxSourcePrecision == 0 {
@@ -405,6 +405,9 @@ func RefineUntilStable(db *gorm.DB, boundStr string, outputDirectory string) (re
 		}
 		if len(table.GeoTableNames) == 0 {
 			continue
+		}
+		if err := ensureRoadSourceGeographyIndexes(db, sources); err != nil {
+			return err
 		}
 		tableStartedAt := time.Now()
 		tableStats := refinementTableStats{
@@ -466,7 +469,14 @@ func RefineUntilStable(db *gorm.DB, boundStr string, outputDirectory string) (re
 }
 
 func RefinePartitions(db *gorm.DB, table GeoTable, level int16, workerCount int, bound projectBound) error {
-	_, err := refinePartitionsWithStats(db, table, level, workerCount, bound)
+	sources, err := roadModelSources(table)
+	if err != nil {
+		return err
+	}
+	if err := ensureRoadSourceGeographyIndexes(db, sources); err != nil {
+		return err
+	}
+	_, err = refinePartitionsWithStats(db, table, level, workerCount, bound)
 	return err
 }
 
