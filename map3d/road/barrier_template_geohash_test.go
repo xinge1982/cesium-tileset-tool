@@ -26,15 +26,15 @@ type templateRailInstance struct {
 	feature     int
 }
 
-// TestBarrierTemplateGeohashSlices is a standalone board-template export. Supply
+// TestBarrierTemplateGeohashSlices exports boards and posts from static GLB templates. Supply
 // MAP3D_TEST_BARRIER_TEMPLATE_FILE to use one mixed WGS84 GeoJSON file.
 func TestBarrierTemplateGeohashSlices(t *testing.T) {
 	specs := []struct {
-		class, source, model string
-		baseHeight           float32
+		source, board, post string
+		baseHeight          float32
 	}{
-		{"7", "road_bxhl.geojson", "two_waves_guardrail_4m.glb", .445},
-		{"22", "road_bxhl_sbb.geojson", "three_waves_guardrail_4m.glb", .444},
+		{"road_bxhl.geojson", "two_waves_guardrail_4m.glb", "two_waves_guardrail_post.glb", .445},
+		{"road_bxhl_sbb.geojson", "three_waves_guardrail_4m.glb", "three_waves_guardrail_post.glb", .444},
 	}
 	precision := 6
 	if raw := os.Getenv("MAP3D_TEST_GEOHASH_PRECISION"); raw != "" {
@@ -97,8 +97,19 @@ func TestBarrierTemplateGeohashSlices(t *testing.T) {
 		cells[i] = waveSliceCell{hash: hash, boundary: roadSliceProjectedBoundary(frame, geohash.BoundingBox(hash), ctx.BasePoint[2])}
 	}
 
-	batches := make([][2][]templateRailInstance, len(cells))
-	var placed, written [2]int
+	models := [4]string{specs[0].board, specs[1].board, specs[0].post, specs[1].post}
+	batches := make([][4][]templateRailInstance, len(cells))
+	var placed, written [4]int
+	add := func(modelIndex, featureIndex int, instance templateRailInstance) {
+		instance.feature = featureIndex
+		owner := waveCellOwner(templateRailAnchor(instance, modelIndex >= len(specs)), cells)
+		if owner < 0 {
+			t.Fatalf("feature %d: %s anchor outside Geohash cells", featureIndex, models[modelIndex])
+		}
+		batches[owner][modelIndex] = append(batches[owner][modelIndex], instance)
+		placed[modelIndex]++
+	}
+	postRadius := common.DefaultGuardrailPostOptions().Diameter / 2
 	for featureIndex, feature := range features {
 		modelIndex := 0
 		if fmt.Sprint(feature.Fields["bxdl"]) == "22" {
@@ -109,22 +120,24 @@ func TestBarrierTemplateGeohashSlices(t *testing.T) {
 			t.Fatalf("feature %d: %v", featureIndex, err)
 		}
 		for _, line := range lines {
-			for i := 1; i < len(line.Points); i++ {
-				for _, instance := range templateRailStraightSegment(line.Points[i-1], line.Points[i], specs[modelIndex].baseHeight) {
-					instance.feature = featureIndex
-					// Choose a cell for each complete panel by its midpoint,
-					// independent of the tile boundary and the board's height.
-					midpoint := templateRailMidpoint(instance)
-					owner := waveCellOwner(midpoint, cells)
-					if owner < 0 {
-						t.Fatalf("feature %d: panel midpoint %v outside Geohash cells", featureIndex, midpoint)
-					}
-					batches[owner][modelIndex] = append(batches[owner][modelIndex], instance)
-					placed[modelIndex]++
+			base := specs[modelIndex].baseHeight
+			panels := templateRailLinePanels(line.Points, base)
+			for _, panel := range panels {
+				add(modelIndex, featureIndex, panel)
+			}
+			for i := 1; i < len(panels); i++ {
+				if post, ok := templateRailJointPost(panels[i-1], panels[i], base, postRadius); ok {
+					add(modelIndex+len(specs), featureIndex, post)
+				}
+			}
+			if line.Closed && len(panels) > 1 {
+				if post, ok := templateRailJointPost(panels[len(panels)-1], panels[0], base, postRadius); ok {
+					add(modelIndex+len(specs), featureIndex, post)
 				}
 			}
 		}
 	}
+
 	out := os.Getenv("MAP3D_TEST_OUTPUT_DIR")
 	if out == "" {
 		out = t.TempDir()
@@ -146,9 +159,10 @@ func TestBarrierTemplateGeohashSlices(t *testing.T) {
 				continue
 			}
 			hasContent = true
-			spec := specs[modelIndex]
-			doc := buildTemplateRailDocumentForTest(t, filepath.Join("test", "models", spec.model), instances, features)
-			relative := "tiles/" + cell.hash + "/" + spec.model
+			model := models[modelIndex]
+			isPost := modelIndex >= len(specs)
+			doc := buildTemplateRailDocumentForTest(t, filepath.Join("test", "models", model), instances, features)
+			relative := "tiles/" + cell.hash + "/" + model
 			filename := filepath.Join(out, filepath.FromSlash(relative))
 			if err := os.MkdirAll(filepath.Dir(filename), 0755); err != nil {
 				t.Fatal(err)
@@ -176,7 +190,7 @@ func TestBarrierTemplateGeohashSlices(t *testing.T) {
 			}
 			for j, instance := range instances {
 				if tr[j] != instance.translation || rot[j] != instance.rotation || scales[j] != instance.scale ||
-					ids[j] >= uint32(len(instances)) || waveCellOwner(templateRailMidpoint(instance), cells) != i {
+					ids[j] >= uint32(len(instances)) || waveCellOwner(templateRailAnchor(instance, isPost), cells) != i {
 					t.Fatalf("%s: invalid instance %d", relative, j)
 				}
 			}
@@ -201,7 +215,7 @@ func TestBarrierTemplateGeohashSlices(t *testing.T) {
 	if nonemptyCells == 0 || written != placed {
 		t.Fatalf("Geohash cells=%d, planned=%v, written=%v", nonemptyCells, placed, written)
 	}
-	if mixed == "" && bound == nil && (nonemptyCells < 2 || written[0] == 0 || written[1] == 0) {
+	if mixed == "" && bound == nil && (nonemptyCells < 2 || written[0] == 0 || written[1] == 0 || written[2] == 0 || written[3] == 0) {
 		t.Fatalf("bundled data should produce both types across multiple cells: %d, %v", nonemptyCells, written)
 	}
 	root.Root.BoundingVolume.Box = buildTilesetBox(minAll, maxAll, TilesetBuildOptions{})
@@ -213,8 +227,8 @@ func TestBarrierTemplateGeohashSlices(t *testing.T) {
 	if err := os.WriteFile(filename, data, 0644); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("%s: %d Geohash cells, %d GLBs, bxdl=7: %d panels, bxdl=22: %d panels",
-		filename, nonemptyCells, len(root.Root.Children), written[0], written[1])
+	t.Logf("%s: %d Geohash cells, %d GLBs, bxdl=7: %d panels / %d posts, bxdl=22: %d panels / %d posts",
+		filename, nonemptyCells, len(root.Root.Children), written[0], written[2], written[1], written[3])
 }
 
 func TestBarrierTemplateStraightSegments(t *testing.T) {
@@ -247,6 +261,82 @@ func TestBarrierTemplateStraightSegments(t *testing.T) {
 	}
 }
 
+func TestBarrierTemplateJointPosts(t *testing.T) {
+	const base, radius = float32(.445), float32(.057)
+	points := [][3]float32{{0, 0, 0}, {5, 1, 0}, {5, 1, 2}}
+	panels := templateRailLinePanels(points, base)
+	if len(panels) != 3 {
+		t.Fatalf("sloped line with a turn: got %d panels, want 3", len(panels))
+	}
+	straightStation := float32(4 / math.Hypot(5, 1))
+	expected := [][3]float32{
+		{5 * straightStation, straightStation, -radius},
+		{5 + radius, 1, -radius},
+	}
+	for i, want := range expected {
+		post, ok := templateRailJointPost(panels[i], panels[i+1], base, radius)
+		if !ok || post.rotation != ([4]float32{0, 0, 0, 1}) || post.scale != ([3]float32{1, 1, 1}) {
+			t.Fatalf("joint %d: expected one upright post, got %+v", i, post)
+		}
+		for axis := range want {
+			if math.Abs(float64(post.translation[axis]-want[axis])) > 1e-6 {
+				t.Fatalf("joint %d: post at %v, want %v", i, post.translation, want)
+			}
+		}
+	}
+	disconnected := panels[2]
+	disconnected.translation[1]++
+	if _, ok := templateRailJointPost(panels[1], disconnected, base, radius); ok {
+		t.Fatal("generated a post across a break in the line")
+	}
+}
+
+func templateRailLinePanels(points [][3]float32, baseHeight float32) []templateRailInstance {
+	var panels []templateRailInstance
+	for i := 1; i < len(points); i++ {
+		panels = append(panels, templateRailStraightSegment(points[i-1], points[i], baseHeight)...)
+	}
+	return panels
+}
+
+// A joint owns one upright post even when its two panels are in different tiles.
+func templateRailJointPost(previous, next templateRailInstance, baseHeight, radius float32) (templateRailInstance, bool) {
+	end := templateRailPoint(previous, 1)
+	joint := next.translation
+	// Allow float32 endpoint rounding in the shared local frame, but never
+	// create a post across a break (for example, after a skipped vertical segment).
+	for axis := range end {
+		if math.Abs(float64(end[axis]-joint[axis])) > .02 {
+			return templateRailInstance{}, false
+		}
+	}
+
+	ax, az := templateRailBackNormal(previous)
+	bx, bz := templateRailBackNormal(next)
+	x, z := ax+bx, az+bz
+	bisectorLength := math.Hypot(x, z)
+	if bisectorLength > 1e-6 {
+		// At an ordinary bend, use the intersection of the two rear offset
+		// lines so the cylinder touches both panel back planes. Cap the offset
+		// near a reversal, where that intersection would be far from the joint.
+		distance := math.Min(2*float64(radius)/bisectorLength, 2*float64(radius))
+		joint[0] += float32(x / bisectorLength * distance)
+		joint[2] += float32(z / bisectorLength * distance)
+	} else {
+		joint[0] += float32(bx) * radius
+		joint[2] += float32(bz) * radius
+	}
+	joint[1] -= baseHeight
+	return templateRailInstance{translation: joint, rotation: [4]float32{0, 0, 0, 1}, scale: [3]float32{1, 1, 1}}, true
+}
+
+func templateRailBackNormal(panel templateRailInstance) (float64, float64) {
+	x, y, z, w := float64(panel.rotation[0]), float64(panel.rotation[1]), float64(panel.rotation[2]), float64(panel.rotation[3])
+	dx, dz := 1-2*(y*y+z*z), 2*(x*z-w*y)
+	horizontal := math.Hypot(dx, dz)
+	return dz / horizontal, -dx / horizontal
+}
+
 func templateRailStraightSegment(start, end [3]float32, baseHeight float32) []templateRailInstance {
 	dx := float64(end[0]) - float64(start[0])
 	dy := float64(end[1]) - float64(start[1])
@@ -272,13 +362,24 @@ func templateRailStraightSegment(start, end [3]float32, baseHeight float32) []te
 	return instances
 }
 
+func templateRailAnchor(instance templateRailInstance, post bool) [3]float32 {
+	if post {
+		return instance.translation
+	}
+	return templateRailMidpoint(instance)
+}
+
 func templateRailMidpoint(instance templateRailInstance) [3]float32 {
+	return templateRailPoint(instance, .5)
+}
+
+func templateRailPoint(instance templateRailInstance, fraction float32) [3]float32 {
 	p := instance.translation
 	x, y, z, w := instance.rotation[0], instance.rotation[1], instance.rotation[2], instance.rotation[3]
-	half := float32(guardrailTemplateLength/2) * instance.scale[0]
-	p[0] += half * (1 - 2*(y*y+z*z))
-	p[1] += half * 2 * (x*y + w*z)
-	p[2] += half * 2 * (x*z - w*y)
+	distance := float32(guardrailTemplateLength) * fraction * instance.scale[0]
+	p[0] += distance * (1 - 2*(y*y+z*z))
+	p[1] += distance * 2 * (x*y + w*z)
+	p[2] += distance * 2 * (x*z - w*y)
 	return p
 }
 
