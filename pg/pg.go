@@ -126,7 +126,7 @@ func (s *PGConn) initDB() error {
 	s.DBName = s.Cfg.Postgres.DbName
 	s.Schema = s.Cfg.Postgres.Schema
 
-	dsn := fmt.Sprintf("host=%s user=%s password=%s dbname=%s port=%s sslmode=disable TimeZone=Asia/Shanghai statement_timeout=10000 search_path=%s",
+	dsn := fmt.Sprintf("host=%s user=%s password=%s dbname=%s port=%s sslmode=disable TimeZone=Asia/Shanghai statement_timeout=60000 search_path=%s",
 		s.Cfg.Postgres.Host, s.Cfg.Postgres.User, s.Cfg.Postgres.Pass, s.Cfg.Postgres.DbName, s.Cfg.Postgres.Port, s.Cfg.Postgres.Schema)
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Info),

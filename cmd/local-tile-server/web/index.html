@@ -166,17 +166,19 @@
 			debugShowRenderingStatistics: false,
 			debugShowUrl: true,
 			cullWithChildrenBounds: false,
-			cullRequestsWhileMoving: false
+			cullRequestsWhileMoving: false,
+			cacheBytes: 2 * 1024 * 1024 * 1024,               // 2 GiB 缓存预算
+			maximumCacheOverflowBytes: 512 * 1024 * 1024, // 视图需要时额外允许 512 MiB
 		};
 		Cesium.Cesium3DTileset.fromUrl(url, options).then((tileset) => {
 			currentTileset = tileset;
 
-			// roadsurface 中还包含多组 I3DM，龙门架跨度较大，使用更大的包围球。
-			applyModelBoundingVolumeWorkaround(tileset, {
-				scale: 10.0,
-				minimumRadius: 20.0,
-				disableBoundingVolume: false,
-			});
+			// // roadsurface 中还包含多组 I3DM，龙门架跨度较大，使用更大的包围球。
+			// applyModelBoundingVolumeWorkaround(tileset, {
+			// 	scale: 10.0,
+			// 	minimumRadius: 20.0,
+			// 	disableBoundingVolume: false,
+			// });
 
 			viewer.scene.primitives.add(tileset)
 
@@ -184,6 +186,14 @@
 			tileset.style = new Cesium.Cesium3DTileStyle({
 				pointSize: '3.0'
 			})
+
+			tileset.tileUnload.addEventListener((tile) => {
+				console.log("卸载", tile.content?.url);
+			});
+
+			tileset.tileLoad.addEventListener((tile) => {
+				console.log("加载", tile.content?.url);
+			});
 
 			tileset.maximumScreenSpaceError = 64 // improves density
 			tileset.pointCloudShading = new Cesium.PointCloudShading({
@@ -198,7 +208,6 @@
 			tileset.dynamicScreenSpaceErrorFactor = 4.0
 			tileset.dynamicScreenSpaceErrorHeightFalloff = 0.25
 
-			tileset.maximumMemoryUsage = 512 // MB (try even 256)
 			tileset.skipLevelOfDetail = true
 			tileset.baseScreenSpaceError = 1024
 			tileset.skipScreenSpaceErrorFactor = 16
