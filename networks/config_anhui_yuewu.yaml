@@ -136,6 +136,12 @@ Tilesets:
 
         road:
           buildType: barrier_wave
+          waveSubtypeField: bxdl
+          waveSubtypeMapping:
+            "7": wave_two
+            "22": wave_three
+            "15": wave_nose_end
+            "16": wave_nose_end
           batchSize: 100
           precision: 6
           materials:
