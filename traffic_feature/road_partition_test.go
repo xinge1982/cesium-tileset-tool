@@ -18,6 +18,7 @@ import (
 	"github.com/qmuntal/gltf"
 	"github.com/twpayne/go-geom"
 	"github.com/twpayne/go-geom/encoding/geojson"
+	"gopkg.in/yaml.v3"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -246,6 +247,111 @@ func TestGenerateAllGeoHashTileRoadMarking(t *testing.T) {
 					t.Fatalf("expected configured width field to produce 0.25 m, got %f", width)
 				}
 			}
+		}
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGenerateAllGeoHashTileRoadMarkSurface(t *testing.T) {
+	db, mock := roadMockDB(t)
+	var source config.TilesetSourceConfig
+	if err := yaml.Unmarshal([]byte(`
+id: mark-surfaces
+modelSource: generated-road
+table:
+  schema: public
+  name: road_mark_surface
+  primaryKey: gid
+  geometryField: shape
+road:
+  buildType: road_mark_surface
+  marking:
+    colorField: paint
+    roadIDField: road_ref
+    surfaceTable:
+      schema: public
+      name: road_faces
+`), &source); err != nil {
+		t.Fatal(err)
+	}
+
+	const tableName = "road_mark_surface"
+	table := GeoTable{PartitionTableName: "road_parts", Threshold: 50, TilesetSplitLevel: 7,
+		GeoTableNames: []string{tableName}, TilesetSources: map[string]config.TilesetSourceConfig{tableName: source}}
+	previous := AllTiles
+	AllTiles = []GeoTable{table}
+	t.Cleanup(func() { AllTiles = previous })
+
+	query, _, err := roadPartitionCountQuery(table, source, "", 6, projectBound{120, 30, 122, 32})
+	if err != nil || !strings.Contains(query, `ON ST_Intersects(ST_Transform(t."shape",4326), p.bbox)`) {
+		t.Fatal(query, err)
+	}
+	west := geohash.EncodeWithPrecision(31, 121, 6)
+	cell := geohash.BoundingBox(west)
+	x, y := cell.MaxLng, (cell.MinLat+cell.MaxLat)/2
+	east := geohash.EncodeWithPrecision(y, x+.00005, 6)
+	rectangle := func(halfSize, z float64) [][]geom.Coord {
+		return [][]geom.Coord{{
+			{x - halfSize, y - halfSize, z}, {x + halfSize, y - halfSize, z},
+			{x + halfSize, y + halfSize, z}, {x - halfSize, y + halfSize, z},
+			{x - halfSize, y - halfSize, z},
+		}}
+	}
+	mark := geom.NewMultiPolygon(geom.XYZ).MustSetCoords([][][]geom.Coord{rectangle(.00003, 1)})
+	surface := geom.NewPolygon(geom.XYZ).MustSetCoords(rectangle(.0002, 10))
+	markJSON, err := geojson.Marshal(mark)
+	if err != nil {
+		t.Fatal(err)
+	}
+	surfaceJSON, err := geojson.Marshal(surface)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mock.ExpectQuery(`SELECT parent.geohash, parent.level, parent.total_count`).
+		WillReturnRows(sqlmock.NewRows([]string{"geohash", "level", "total_count"}).AddRow(west, 6, 1).AddRow(east, 6, 1))
+	mock.ExpectQuery(`SELECT ST_AsGeoJSON.*FROM "public"."road_mark_surface".*ORDER BY t."gid"`).
+		WillReturnRows(sqlmock.NewRows([]string{"geometry", "properties", "cursor_key"}).
+			AddRow(string(markJSON), `{"gid":9007199254740993,"paint":"#FFFF00","road_ref":42}`, int64(9007199254740993)))
+	mock.ExpectQuery(`SELECT ST_AsGeoJSON.*FROM "public"."road_faces"`).
+		WillReturnRows(sqlmock.NewRows([]string{"geometry", "properties", "cursor_key"}).AddRow(string(surfaceJSON), `{"id":2,"road_id":42}`, 2))
+
+	dir := t.TempDir()
+	tileset, err := generateAllGeoHashTile(db, "road-test", table.PartitionTableName, dir, "120,30,122,32")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, hash := range []string{west, east} {
+		leaf, subDir := readRoadLeafForTest(t, dir, tileset.Root, "source-0", hash, table.TilesetSplitLevel)
+		if len(leaf.Children) != 1 || leaf.Children[0].Content == nil {
+			t.Fatalf("missing marking surface tile %s: %+v", hash, leaf)
+		}
+		filename := filepath.Join(subDir, filepath.FromSlash(leaf.Children[0].Content.Uri))
+		expected := filepath.Join(dir, "source-0", filepath.FromSlash(geohashOutputPath("tiles", hash, "mark-surface.glb")))
+		if filename != expected {
+			t.Fatalf("marking surface GLB path = %s, want %s", filename, expected)
+		}
+		raw, err := os.ReadFile(filename)
+		if err != nil || !bytes.Contains(raw, []byte("9007199254740993")) || !bytes.Contains(raw, []byte(tableName)) {
+			t.Fatalf("missing marking surface metadata in %s: %v", filename, err)
+		}
+		doc, err := gltf.Open(filename)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(doc.Meshes) != 1 || len(doc.Meshes[0].Primitives) != 1 || doc.Extensions["EXT_structural_metadata"] == nil {
+			t.Fatalf("missing marked polygon shape or metadata in %s", filename)
+		}
+		primitive := doc.Meshes[0].Primitives[0]
+		position := doc.Accessors[primitive.Attributes[gltf.POSITION]]
+		if position.Min[1] < 10.04 || position.Max[1] > 10.06 {
+			t.Fatalf("marking surface did not follow the reference road: %+v", position)
+		}
+		color := doc.Materials[*primitive.Material].PBRMetallicRoughness.BaseColorFactor
+		if color == nil || *color != [4]float64{1, 1, 0, 1} {
+			t.Fatalf("expected the configured paint field to produce yellow, got %v", color)
 		}
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {

@@ -80,7 +80,7 @@ func BuildRoadModelSlices(ctx context.Context, input RoadModelInput, opt RoadMod
 			return nil, err
 		}
 		path, tiles = result.TilesetPath, result.Tiles
-	case BuildTypeRoadMarking:
+	case BuildTypeRoadMarking, BuildTypeRoadMarkSurface:
 		result, err := buildRoadMarkingGeohashSlices(ctx, input, opt)
 		if err != nil {
 			return nil, err

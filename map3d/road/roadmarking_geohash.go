@@ -130,6 +130,79 @@ func RoadMarkingFeaturesFromGeoJSON(fc *geojson.FeatureCollection, opt RoadModel
 	return features, nil
 }
 
+func roadMarkSurfaceFeaturesFromGeoJSON(fc *geojson.FeatureCollection, opt RoadModelOptions) ([]SurfaceFeature, error) {
+	if err := validateRoadModelGeometry(fc, true); err != nil {
+		return nil, err
+	}
+	kind := string(BuildTypeRoadMarkSurface)
+	material, err := ResolveRoadMaterials(BuildTypeRoadMarkSurface, kind, opt.TexturePath, opt.Materials, opt.MaterialOverrides)
+	if err != nil {
+		return nil, err
+	}
+	features := make([]SurfaceFeature, 0, len(fc.Features))
+	for _, f := range fc.Features {
+		row := featureFieldsFromGeoJSON(f.Properties)
+		row["type"] = kind
+		fields := featureFieldsFromGeoJSON(f.Properties)
+		fields["feature_type"] = "mark_surface"
+		roadIDField := opt.Marking.RoadIDField
+		if roadIDField == "" {
+			roadIDField = "road_id"
+			if featureFieldInt64(fields, roadIDField) == 0 {
+				roadIDField = "ldid"
+			}
+		}
+		fields["road_id"] = featureFieldInt64(fields, roadIDField)
+
+		featureMaterial := material
+		if featureMaterial.Top.Mode == "" {
+			featureMaterial.Top = MaterialRef{Name: "road-mark-surface", Color: roadMarkColor(fields, opt.Marking.ColorField), Mode: MaterialModeColor, DoubleSided: true}
+		}
+		features = append(features, SurfaceFeature{
+			FeatureInput: FeatureInput{BuildType: BuildTypeRoadMarkSurface, Geom: f.Geometry, Fields: fields, Features: []FeatureFields{row}},
+			Material:     featureMaterial,
+			UV:           UVOptions{Mapping: UVMappingPlanar, RepeatX: 1, RepeatY: 1},
+		})
+	}
+	return features, nil
+}
+
+func roadMarkColor(fields FeatureFields, colorField string) string {
+	if colorField == "" {
+		colorField = "color"
+	}
+	if color := strings.TrimSpace(featureFieldString(fields, colorField)); strings.HasPrefix(color, "#") {
+		return color
+	}
+	switch featureFieldInt64(fields, colorField) {
+	case 1:
+		return "#FF0000"
+	case 2:
+		return "#87CEEB"
+	case 3:
+		return "#FFFF00"
+	case 4:
+		return "#00FF00"
+	case 5:
+		return "#996600"
+	case 6:
+		return "#FF681F"
+	case 7:
+		return "#FFC0CB"
+	case 8:
+		return "#000000"
+	case 9:
+		return "#FFFFFF"
+	default:
+		if colorField == "color" {
+			if color := strings.TrimSpace(featureFieldString(fields, "ys")); strings.HasPrefix(color, "#") {
+				return color
+			}
+		}
+		return "#FFFFFF"
+	}
+}
+
 func buildRoadMarkingGeohashSlices(ctx context.Context, input RoadModelInput, opt RoadModelOptions) (*RoadSurfaceGeohashResult, error) {
 	precision := opt.Precision
 	if precision == 0 {
@@ -146,20 +219,30 @@ func buildRoadMarkingGeohashSlices(ctx context.Context, input RoadModelInput, op
 		}
 		markings = FilterRoadSurfaceInputBound(markings, bound)
 	}
-	lines, err := RoadMarkingFeaturesFromGeoJSON(markings, opt)
+	var features []SurfaceFeature
+	var lines []LineFeature
+	var err error
+	glbName := "marking.glb"
+	if opt.BuildType == BuildTypeRoadMarkSurface {
+		features, err = roadMarkSurfaceFeaturesFromGeoJSON(markings, opt)
+		glbName = "mark-surface.glb"
+	} else {
+		lines, err = RoadMarkingFeaturesFromGeoJSON(markings, opt)
+		features = make([]SurfaceFeature, len(lines))
+		for i, line := range lines {
+			features[i] = SurfaceFeature{FeatureInput: line.FeatureInput, Material: line.Material}
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
-	if opt.IntersectBound != nil {
-		selected := lines[:0]
-		for _, line := range lines {
-			if roadGeometryIntersectsBound(line.Geom, *opt.IntersectBound) {
-				selected = append(selected, line)
-			}
+	selected := make([]int, 0, len(features))
+	for i, feature := range features {
+		if opt.IntersectBound == nil || roadGeometryIntersectsBound(feature.Geom, *opt.IntersectBound) {
+			selected = append(selected, i)
 		}
-		lines = selected
 	}
-	if len(lines) == 0 {
+	if len(selected) == 0 {
 		if opt.ModelsOnly {
 			return &RoadSurfaceGeohashResult{}, nil
 		}
@@ -211,20 +294,32 @@ func buildRoadMarkingGeohashSlices(ctx context.Context, input RoadModelInput, op
 	} else {
 		runtime.Meshes = NewSurfaceBuilder(doc, runtime.Materials, runtime.Metadata, nil, builder.resolveLineProjectionMode(), builder.resolveLineSampleStep())
 	}
-	plugin, ok := builder.registry.Line(BuildTypeRoadMarking)
-	if !ok {
-		return nil, fmt.Errorf("road_marking plugin is not registered")
+	var build func(int) ([]*gltf.Primitive, error)
+	if opt.BuildType == BuildTypeRoadMarkSurface {
+		plugin, ok := builder.registry.Surface(opt.BuildType)
+		if !ok {
+			return nil, fmt.Errorf("%s plugin is not registered", opt.BuildType)
+		}
+		build = func(i int) ([]*gltf.Primitive, error) {
+			return plugin.BuildSurface(runtime, features[i])
+		}
+	} else {
+		plugin, ok := builder.registry.Line(opt.BuildType)
+		if !ok {
+			return nil, fmt.Errorf("%s plugin is not registered", opt.BuildType)
+		}
+		build = func(i int) ([]*gltf.Primitive, error) {
+			return plugin.BuildLine(runtime, lines[i])
+		}
 	}
-	features := make([]SurfaceFeature, len(lines))
-	sourceMeshes := make([][]common.RoadSurfaceMesh, len(lines))
+	sourceMeshes := make([][]common.RoadSurfaceMesh, len(features))
 	lastProgress := time.Now()
 	meshCount := 0
-	for i, line := range lines {
+	for done, i := range selected {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		features[i] = SurfaceFeature{FeatureInput: line.FeatureInput, Material: line.Material}
-		primitives, err := plugin.BuildLine(runtime, line)
+		primitives, err := build(i)
 		if err != nil {
 			return nil, fmt.Errorf("build marking %d: %w", i, err)
 		}
@@ -241,8 +336,8 @@ func buildRoadMarkingGeohashSlices(ctx context.Context, input RoadModelInput, op
 			})
 			meshCount++
 		}
-		if now := time.Now(); i+1 == len(lines) || now.Sub(lastProgress) >= 500*time.Millisecond {
-			log.Infof("Road marking mesh progress: features=%d/%d", i+1, len(lines))
+		if now := time.Now(); done+1 == len(selected) || now.Sub(lastProgress) >= 500*time.Millisecond {
+			log.Infof("Road marking mesh progress: build_type=%s features=%d/%d", opt.BuildType, done+1, len(selected))
 			lastProgress = now
 		}
 	}
@@ -251,5 +346,5 @@ func buildRoadMarkingGeohashSlices(ctx context.Context, input RoadModelInput, op
 	}
 	return writeRoadGeohashSlices(builder, features, sourceMeshes, RoadSurfaceGeohashOptions{
 		OutputDir: opt.OutputDir, Geohashes: opt.Geohashes, ModelsOnly: opt.ModelsOnly,
-	}, precision, len(builder.centerlines), "marking.glb")
+	}, precision, len(builder.centerlines), glbName)
 }

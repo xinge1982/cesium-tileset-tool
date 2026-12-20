@@ -4,7 +4,7 @@
 
 1. `traffic_feature.InitTileSetTables` 初始化道路分片表。
 2. `traffic_feature.RefineUntilStable` 在数据库中统计并细分，确定最终 geohash 叶子层级。
-3. `traffic_feature.GenerateAllGeoHashTile` 读取这些叶子，在导出时生成道路面、线状标线和波形护栏 GLB，复用原有 geohash 层级组织逻辑，输出一个道路 `tileset.json`。
+3. `traffic_feature.GenerateAllGeoHashTile` 读取这些叶子，在导出时生成道路面、线状标线、面状标线和波形护栏 GLB，复用原有 geohash 层级组织逻辑，输出一个道路 `tileset.json`。
 
 道路源使用同一套数据库分片。主 `tileset.json` 引用各道路源按 Geohash 分组的子 tileset。道路配置只包含道路相关源；设备、建筑等使用已有模型的源放到其他 tileset 配置，混合配置会报错。
 
@@ -74,7 +74,7 @@ sources:
         radialSegments: 12
 ```
 
-几何类型由 `road.buildType` 明确区分。目前支持 `road_surface`、`road_marking`、`barrier_wave`。原有设备源没有 `road`、`modelSource` 时仍按 `existing` 处理；配置 `road` 而省略 `modelSource` 时识别为 `generated-road`。不会依据 `hdpsidewall` 等表名自动改变旧源。
+几何类型由 `road.buildType` 明确区分。目前支持 `road_surface`、`road_marking`、`road_mark_surface`、`barrier_wave`。原有设备源没有 `road`、`modelSource` 时仍按 `existing` 处理；配置 `road` 而省略 `modelSource` 时识别为 `generated-road`。不会依据 `hdpsidewall` 等表名自动改变旧源。
 
 线状标线源使用 `LineString(Z)` 或 `MultiLineString(Z)`。可在同一个道路 tileset 的 `sources` 中添加以下配置。
 
@@ -107,6 +107,33 @@ sources:
 `marking` 下的配置均可省略。字段未指定时，会按 `width / bxkd`、`color / ys`、`dash_pattern / bxbl`、`startoffset`、`ldid / road_id` 的顺序取值。无有效线宽时使用 `marking.width`（默认 0.15 m），默认抬高 0.05 m。未设置路面表时使用标线自身高程作为基准。路面表用 `road_id` 或 `hroad_id` 关联，按同一项目范围分批读取。
 
 虚线先按完整输入线分段再裁切，跨瓦片延续同一相位。分片计数包含标线展宽可覆盖的邻格。每格模型写入 `source-<编号>/tiles/` 下对应 Geohash 的 `marking.glb`。可用 `materials.top` 或 `materialOverrides.road_marking_solid.top`、`materialOverrides.road_marking_dashed.top` 设置材质。
+
+面状标线（箭头、文字、导向标记等）使用 `Polygon(Z)` 或 `MultiPolygon(Z)`。在道路 tileset 的 `sources` 中加入独立的面状标线表。
+
+```yaml
+- id: road-mark-surfaces
+  modelSource: generated-road
+  table:
+    schema: public
+    name: road_mark_surface
+    primaryKey: id
+    geometryField: geom
+  road:
+    buildType: road_mark_surface
+    marking:
+      colorField: ys
+      roadIDField: ldid
+      # 可选。使用标线自身高程时可省略。
+      surfaceTable:
+        schema: public
+        name: road_surface_polygons
+        primaryKey: gid
+        geometryField: geom
+```
+
+`marking` 可省略。颜色默认读取 `color` 或 `ys`，缺省为白色。道路关联字段默认读取 `road_id` 或 `ldid`。配置路面表后，投影成功的面状标线沿用插件的 0.05 m 抬高。可以用 `road.materials.top` 为整个源指定统一颜色或纹理。
+
+完整多边形先三角化，再按数据库 Geohash 叶子裁切。每格输出 `mark-surface.glb`，并保留源主键和业务属性。
 
 护栏支持 `wave_two`、`wave_three`、`wave_nose_end`。业务表含其他墙体时，用实际分类字段过滤和映射，例如：
 

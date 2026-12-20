@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 
@@ -726,7 +725,7 @@ func TestRoadSurfaceSolidAndDashedMarkingsToGLBAndTileset(t *testing.T) {
 	builder.AddSurfaceFeatures(RoadSurfaceFeaturesFromGeoJSON(roadFC, texturePath)...)
 	builder.AddSurfaceFeatures(buildRoadGreenbeltFeaturesForTest(greenbeltFC, greenbeltTexturePath)...)
 	builder.AddSurfaceFeatures(buildRoadMedianIslandFeaturesForTest(medianIslandFC, medianIslandTexturePath)...)
-	builder.AddSurfaceFeatures(buildRoadMarkSurfaceFeaturesForTest(markFC)...)
+	builder.AddSurfaceFeatures(buildRoadMarkSurfaceFeaturesForTest(t, markFC)...)
 	builder.AddLineFeatures(buildRoadMarkingFeaturesForTest(enrichedLineFC)...)
 	builder.AddLineFeatures(buildRoadExpansionJointFeaturesForTest(enrichedExpansionJointFC, expansionJointTexturePath)...)
 	builder.AddLineFeatures(buildAntiGlareBoardFeaturesForTest(enrichedFxbFC, fxbModelPath, 1.0)...)
@@ -1026,7 +1025,7 @@ func TestRoadSurfaceBuildBreakdownByPlugin(t *testing.T) {
 	surfaceFeatures := RoadSurfaceFeaturesFromGeoJSON(roadFC, texturePath)
 	greenbeltFeatures := buildRoadGreenbeltFeaturesForTest(greenbeltFC, greenbeltTexturePath)
 	medianIslandFeatures := buildRoadMedianIslandFeaturesForTest(medianIslandFC, medianIslandTexturePath)
-	markSurfaceFeatures := buildRoadMarkSurfaceFeaturesForTest(markFC)
+	markSurfaceFeatures := buildRoadMarkSurfaceFeaturesForTest(t, markFC)
 	markingFeatures := buildRoadMarkingFeaturesForTest(enrichedLineFC)
 	markLineFeaturesLowCost(markingFeatures)
 	expansionJointFeatures := buildRoadExpansionJointFeaturesForTest(enrichedExpansionJointFC, expansionJointTexturePath)
@@ -1419,26 +1418,11 @@ func buildRoadMedianIslandFeaturesForTest(fc *geojson.FeatureCollection, texture
 	return features
 }
 
-func buildRoadMarkSurfaceFeaturesForTest(fc *geojson.FeatureCollection) []SurfaceFeature {
-	features := make([]SurfaceFeature, 0, len(fc.Features))
-	for i := range fc.Features {
-		if fc.Features[i].Geometry == nil {
-			continue
-		}
-		fields := featureFieldsFromGeoJSON(fc.Features[i].Properties)
-		fields["feature_type"] = "mark_surface"
-		features = append(features, SurfaceFeature{
-			FeatureInput: FeatureInput{
-				BuildType: BuildTypeRoadMarkSurface,
-				Geom:      fc.Features[i].Geometry,
-				Fields:    fields,
-				Features:  featureRowsFromGeoJSON(fc.Features[i].Properties, "road_mark_surface"),
-			},
-			Material: MaterialSet{
-				Top: MaterialRef{Name: "road-mark-surface", Color: roadMarkColor(fields), Mode: MaterialModeColor, DoubleSided: true},
-			},
-			UV: UVOptions{Mapping: UVMappingPlanar, RepeatX: 1, RepeatY: 1, FlipV: false},
-		})
+func buildRoadMarkSurfaceFeaturesForTest(t *testing.T, fc *geojson.FeatureCollection) []SurfaceFeature {
+	t.Helper()
+	features, err := roadMarkSurfaceFeaturesFromGeoJSON(fc, RoadModelOptions{})
+	if err != nil {
+		t.Fatal(err)
 	}
 	return features
 }
@@ -2066,37 +2050,6 @@ func markLineFeaturesLowCost(features []LineFeature) {
 			features[i].Fields = FeatureFields{}
 		}
 		features[i].Fields["low_cost"] = true
-	}
-}
-
-func roadMarkColor(fields FeatureFields) string {
-	if color := strings.TrimSpace(featureFieldString(fields, "color")); strings.HasPrefix(color, "#") {
-		return color
-	}
-	switch featureFieldInt64(fields, "color") {
-	case 1:
-		return "#FF0000"
-	case 2:
-		return "#87CEEB"
-	case 3:
-		return "#FFFF00"
-	case 4:
-		return "#00FF00"
-	case 5:
-		return "#996600"
-	case 6:
-		return "#FF681F"
-	case 7:
-		return "#FFC0CB"
-	case 8:
-		return "#000000"
-	case 9:
-		return "#FFFFFF"
-	default:
-		if color := strings.TrimSpace(featureFieldString(fields, "ys")); strings.HasPrefix(color, "#") {
-			return color
-		}
-		return "#FFFFFF"
 	}
 }
 

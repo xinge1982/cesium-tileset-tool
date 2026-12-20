@@ -138,7 +138,7 @@ type GeneratedRoadConfig struct {
 	Marking            GeneratedRoadMarkingConfig                        `yaml:"marking,omitempty" json:"marking,omitempty"`
 }
 
-// Configure line markings; dimensions are in metres.
+// Configure markings. Width, height and dash settings apply to line markings.
 type GeneratedRoadMarkingConfig struct {
 	Width            float32      `yaml:"width,omitempty" json:"width,omitempty"`
 	Height           float32      `yaml:"height,omitempty" json:"height,omitempty"`

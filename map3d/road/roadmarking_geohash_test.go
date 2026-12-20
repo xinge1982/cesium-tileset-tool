@@ -85,7 +85,7 @@ func testRoadMarkGeohashSlices(t *testing.T, buildType BuildType) {
 	var features []SurfaceFeature
 	var lines []LineFeature
 	if buildType == BuildTypeRoadMarkSurface {
-		features = buildRoadMarkSurfaceFeaturesForTest(markings)
+		features = buildRoadMarkSurfaceFeaturesForTest(t, markings)
 	} else {
 		lines = buildRoadMarkingFeaturesForTest(enrichLineRoadIDsForTest(t, markings, roads))
 		features = make([]SurfaceFeature, len(lines))

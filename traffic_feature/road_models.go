@@ -49,7 +49,7 @@ func ResolveModelSource(source config.TilesetSourceConfig) (string, error) {
 			return "", fmt.Errorf("source %s requires road generation settings", source.ID)
 		}
 		switch source.Road.BuildType {
-		case string(road.BuildTypeRoadSurface), string(road.BuildTypeBarrierWave):
+		case string(road.BuildTypeRoadSurface), string(road.BuildTypeBarrierWave), string(road.BuildTypeRoadMarkSurface):
 		case string(road.BuildTypeRoadMarking):
 			if err := roadMarkingOptionsFromConfig(source.Road.Marking).Validate(); err != nil {
 				return "", fmt.Errorf("source %s: %w", source.ID, err)
@@ -230,7 +230,8 @@ func generateRoadSourceModels(ctx context.Context, table GeoTable, leaves []*Geo
 			sourceLog.Infof("Road centerlines read: features=%d elapsed=%s", count, time.Since(centerlineStarted).Round(time.Millisecond))
 		}
 		var surfaces *geojson.FeatureCollection
-		if options.BuildType == string(road.BuildTypeRoadMarking) && options.Marking.SurfaceTable != nil {
+		isMarking := options.BuildType == string(road.BuildTypeRoadMarking) || options.BuildType == string(road.BuildTypeRoadMarkSurface)
+		if isMarking && options.Marking.SurfaceTable != nil {
 			surfaceStarted := time.Now()
 			surfaceTable := *options.Marking.SurfaceTable
 			sourceLog.Infof("Reading marking elevation surfaces: surface_table=%s", surfaceTable.Name)

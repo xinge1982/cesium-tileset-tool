@@ -19,6 +19,9 @@ func ValidateRoadMaterials(buildType BuildType, materials map[string]RoadMateria
 	case BuildTypeRoadSurface:
 		parts = map[string]bool{"top": true, "side": true, "bottom": true}
 		subtypes = map[string]bool{string(BuildTypeRoadSurface): true}
+	case BuildTypeRoadMarkSurface:
+		parts = map[string]bool{"top": true}
+		subtypes = map[string]bool{string(BuildTypeRoadMarkSurface): true}
 	case BuildTypeRoadMarking:
 		parts = map[string]bool{"top": true}
 		subtypes = map[string]bool{"road_marking_solid": true, "road_marking_dashed": true}
@@ -88,6 +91,11 @@ func ResolveRoadMaterials(buildType BuildType, subtype, texturePath string, mate
 		}
 		fallback := legacy(color("#555555"))
 		return MaterialSet{Top: choose("top", fallback), Side: choose("side", fallback), Bottom: choose("bottom", fallback)}, nil
+	case BuildTypeRoadMarkSurface:
+		if subtype != string(BuildTypeRoadMarkSurface) {
+			return MaterialSet{}, fmt.Errorf("unsupported road mark surface material subtype %q", subtype)
+		}
+		return MaterialSet{Top: choose("top", legacy(MaterialRef{}))}, nil
 	case BuildTypeRoadMarking:
 		if subtype != "road_marking_solid" && subtype != "road_marking_dashed" {
 			return MaterialSet{}, fmt.Errorf("unsupported marking material subtype %q", subtype)
