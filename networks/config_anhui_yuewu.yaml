@@ -142,6 +142,13 @@ Tilesets:
             "22": wave_three
             "15": wave_nose_end
             "16": wave_nose_end
+            "6": new_jersey
+            "21": new_jersey_with_rail
+            "25": new_jersey_without_rail
+          newJerseyTemplates:
+            new_jersey: networks/models/road/new-jersey-6.glb
+            new_jersey_with_rail: networks/models/road/new-jersey-21.glb
+            new_jersey_without_rail: networks/models/road/new-jersey-25.glb
           batchSize: 100
           precision: 6
           materials:

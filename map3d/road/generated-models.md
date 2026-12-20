@@ -151,6 +151,30 @@ road:
 
 这里的字段及编码仅为示例。映射未包含的类别不会参与统计或建模，过滤值通过 SQL 参数绑定。
 
+岳武项目在同一个 `barrier_wave` 源中使用 `bxdl` 区分现有波形护栏和新泽西护栏。
+
+```yaml
+road:
+  buildType: barrier_wave
+  waveSubtypeField: bxdl
+  waveSubtypeMapping:
+    "7": wave_two
+    "22": wave_three
+    "15": wave_nose_end
+    "16": wave_nose_end
+    "6": new_jersey
+    "21": new_jersey_with_rail
+    "25": new_jersey_without_rail
+  newJerseyTemplates:
+    new_jersey: networks/models/road/new-jersey-6.glb
+    new_jersey_with_rail: networks/models/road/new-jersey-21.glb
+    new_jersey_without_rail: networks/models/road/new-jersey-25.glb
+```
+
+三个模板使用内嵌材质。路径相对于执行编译命令的工作目录，也可用绝对路径。模型使用米制，glTF `+X` 沿线、`+Y` 向上，地面起端为原点。模型包含静态网格，导出前应将变换应用到网格。编译使用源线的 Z 值和坡度，每个直线段的最后一份模板沿 X 缩放以对齐接缝。GPU 实例按中点归入一个 Geohash 叶子，和其他护栏一起写入 `barrier.glb`。
+
+随仓库提供的模板沿用简化测试模型。6 和 25 共用相同的混凝土外形，21 加有示意横杆和立柱。三个路径可以分别替换为项目模型。
+
 立柱参数单位为米，`radialSegments` 除外。直径默认/最小 0.114，默认柱顶比波板中心高 0.15；`height` 为显式柱高，优先于自动高度。`lateralOffset` 调整横向位置，零值沿用默认值。未设置纹理时使用颜色材质。道路面的 `hroad_id` 会补充为 `road_id`，用于中心线关联。
 
 旧版 `road.precision` 保留配置兼容，但不再控制主流程分片；实际深度由数据库细分结果决定。含道路源的增量更新会先重新细分再完整导出，以更新受上游链变化影响的下游模型。

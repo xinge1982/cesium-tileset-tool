@@ -132,6 +132,7 @@ type GeneratedRoadConfig struct {
 	WaveSubtype        string                                            `yaml:"waveSubtype" json:"waveSubtype"`
 	WaveSubtypeField   string                                            `yaml:"waveSubtypeField" json:"waveSubtypeField"`
 	WaveSubtypeMapping map[string]string                                 `yaml:"waveSubtypeMapping" json:"waveSubtypeMapping"`
+	NewJerseyTemplates map[string]string                                 `yaml:"newJerseyTemplates,omitempty" json:"newJerseyTemplates,omitempty"`
 	FilterField        string                                            `yaml:"filterField" json:"filterField"`
 	FilterValues       []string                                          `yaml:"filterValues" json:"filterValues"`
 	Posts              GeneratedRoadPostConfig                           `yaml:"posts" json:"posts"`

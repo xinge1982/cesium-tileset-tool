@@ -56,7 +56,7 @@ type waveSliceCell struct {
 }
 
 // Preserve source rail UVs, normals, feature IDs
-// and GPU support instance transforms rather than rebuilding cut line fragments.
+// and GPU instance transforms rather than rebuilding cut line fragments.
 func BuildBarrierWaveGeohashSlices(features []LineFeature, opt BarrierWaveGeohashOptions) (*BarrierWaveGeohashResult, error) {
 	if opt.Precision == 0 {
 		opt.Precision = 6
@@ -143,7 +143,9 @@ func BuildBarrierWaveGeohashSlices(features []LineFeature, opt BarrierWaveGeohas
 	if err != nil {
 		return nil, err
 	}
-	appendPrimitivesAsMesh(source, primitives)
+	if len(primitives) > 0 {
+		appendPrimitivesAsMesh(source, primitives)
+	}
 	// Every rail primitive still belongs to one input feature at this point.
 	result := &BarrierWaveGeohashResult{}
 	for _, p := range primitives {
@@ -165,7 +167,7 @@ func BuildBarrierWaveGeohashSlices(features []LineFeature, opt BarrierWaveGeohas
 			result.SourceInstances += len(tr)
 		}
 	}
-	log.Infof("Guardrail source mesh ready: primitives=%d support_instances=%d elapsed=%s",
+	log.Infof("Guardrail source mesh ready: primitives=%d instances=%d elapsed=%s",
 		len(primitives), result.SourceInstances, time.Since(meshStarted).Round(time.Millisecond))
 	frame, err := aabb.NewENUFrame(ctx.BasePoint[0], ctx.BasePoint[1], ctx.BasePoint[2])
 	if err != nil {
@@ -182,10 +184,10 @@ func BuildBarrierWaveGeohashSlices(features []LineFeature, opt BarrierWaveGeohas
 	// Compute ownership once; do not rescan every cell for every source instance
 	// while building each output tile.
 	ownershipStarted := time.Now()
-	log.Infof("Assigning guardrail supports: instances=%d target_tiles=%d", result.SourceInstances, len(cells))
+	log.Infof("Assigning guardrail instances: instances=%d target_tiles=%d", result.SourceInstances, len(cells))
 	owners := make(map[int][]int)
 	for nodeIndex, node := range source.Nodes {
-		translations, _, _, _, instanced, err := readInstancedNodeAttributes(source, node)
+		translations, rotations, scales, _, instanced, err := readInstancedNodeAttributes(source, node)
 		if err != nil {
 			return nil, err
 		}
@@ -194,9 +196,10 @@ func BuildBarrierWaveGeohashSlices(features []LineFeature, opt BarrierWaveGeohas
 		}
 		owners[nodeIndex] = make([]int, len(translations))
 		for i, p := range translations {
-			owners[nodeIndex][i] = waveCellOwner(p, cells)
+			anchor := common.GuardrailInstanceAnchor(node, p, rotations[i], scales[i])
+			owners[nodeIndex][i] = waveCellOwner(anchor, cells)
 			if owners[nodeIndex][i] < 0 && opt.Geohashes == nil {
-				return nil, fmt.Errorf("support anchor outside projected cells: %v", p)
+				return nil, fmt.Errorf("guardrail instance anchor outside projected cells: %v", anchor)
 			}
 		}
 	}
@@ -356,12 +359,12 @@ func BuildBarrierWaveGeohashSlices(features []LineFeature, opt BarrierWaveGeohas
 		return nil, fmt.Errorf("no nonempty barrier tiles")
 	}
 	if opt.Geohashes == nil && result.SourceInstances != result.SlicedInstances {
-		return nil, fmt.Errorf("support instance count changed: %d -> %d", result.SourceInstances, result.SlicedInstances)
+		return nil, fmt.Errorf("guardrail instance count changed: %d -> %d", result.SourceInstances, result.SlicedInstances)
 	}
-	if result.SourceArea <= 0 || (opt.Geohashes == nil && math.Abs(result.SourceArea-result.SlicedArea)/result.SourceArea > 1e-5) {
+	if len(primitives) > 0 && (result.SourceArea <= 0 || (opt.Geohashes == nil && math.Abs(result.SourceArea-result.SlicedArea)/result.SourceArea > 1e-5)) {
 		return nil, fmt.Errorf("rail area changed: %f -> %f", result.SourceArea, result.SlicedArea)
 	}
-	log.Infof("Guardrail tile slicing complete: processed=%d/%d written=%d support_instances=%d elapsed=%s",
+	log.Infof("Guardrail tile slicing complete: processed=%d/%d written=%d instances=%d elapsed=%s",
 		len(cells), len(cells), len(result.Tiles), result.SlicedInstances, time.Since(sliceStarted).Round(time.Millisecond))
 	if opt.ModelsOnly {
 		return result, nil

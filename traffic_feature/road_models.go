@@ -255,8 +255,9 @@ func generateRoadSourceModels(ctx context.Context, table GeoTable, leaves []*Geo
 			BuildType: road.BuildType(options.BuildType), OutputDir: sourceOutput,
 			Geohashes: hashes, ModelsOnly: true, IntersectBound: &bounds, TexturePath: options.TexturePath, Materials: materials, MaterialOverrides: overrides,
 			WaveSubtype: options.WaveSubtype, WaveSubtypeField: options.WaveSubtypeField, WaveSubtypeMapping: options.WaveSubtypeMapping,
-			Posts:   roadcommon.GuardrailPostOptions{Diameter: p.Diameter, TopAboveBoardCenter: p.TopAboveBoardCenter, Height: p.Height, Spacing: p.Spacing, LateralOffset: p.LateralOffset, RadialSegments: p.RadialSegments},
-			Marking: roadMarkingOptionsFromConfig(options.Marking),
+			NewJerseyTemplates: options.NewJerseyTemplates,
+			Posts:              roadcommon.GuardrailPostOptions{Diameter: p.Diameter, TopAboveBoardCenter: p.TopAboveBoardCenter, Height: p.Height, Spacing: p.Spacing, LateralOffset: p.LateralOffset, RadialSegments: p.RadialSegments},
+			Marking:            roadMarkingOptionsFromConfig(options.Marking),
 		})
 		if err != nil {
 			return nil, nil, fmt.Errorf("generate %s geometry: %w", source.Table.Name, err)

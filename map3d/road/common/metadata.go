@@ -137,6 +137,17 @@ func (b *FeatureMetadataBuilder) Finalize() error {
 			},
 		},
 	}
+	for _, node := range b.doc.Nodes {
+		extras, _ := node.Extras.(map[string]any)
+		if _, ok := extras[guardrailTemplateLengthKey]; !ok {
+			continue
+		}
+		if instances, ok := node.Extensions["EXT_instance_features"].(map[string]any); ok {
+			if ids, ok := instances["featureIds"].([]map[string]any); ok && len(ids) > 0 {
+				ids[0]["featureCount"] = len(b.rows)
+			}
+		}
+	}
 	ensureExtUsed(b.doc, "EXT_structural_metadata")
 	return nil
 }

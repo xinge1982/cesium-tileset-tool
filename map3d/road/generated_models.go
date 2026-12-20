@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"strings"
 
 	"cesium-tileset-tool/map3d/road/common"
 	"github.com/twpayne/go-geom"
@@ -39,6 +40,7 @@ type RoadModelOptions struct {
 	WaveSubtype        string
 	WaveSubtypeField   string
 	WaveSubtypeMapping map[string]string
+	NewJerseyTemplates map[string]string
 	Posts              common.GuardrailPostOptions
 	Chains             common.SidewallChainOptions
 	BuildOptions       *BuildOptions
@@ -174,10 +176,22 @@ func BarrierWaveFeaturesFromGeoJSON(fc *geojson.FeatureCollection, opt RoadModel
 		if kind == "" {
 			kind = "wave_two"
 		}
-		if kind != "wave_two" && kind != "wave_three" && kind != "wave_nose_end" {
+		fields["feature_type"] = kind
+		row := featureFieldsFromGeoJSON(fields)
+		row["type"] = "barrier_" + kind
+		featureInput := FeatureInput{BuildType: BuildTypeBarrierWave, Geom: f.Geometry, Fields: fields, Features: []FeatureFields{row}}
+		switch kind {
+		case "new_jersey", "new_jersey_with_rail", "new_jersey_without_rail":
+			path := strings.TrimSpace(opt.NewJerseyTemplates[kind])
+			if path == "" {
+				return nil, fmt.Errorf("wave feature %d requires newJerseyTemplates.%s", i, kind)
+			}
+			features = append(features, LineFeature{FeatureInput: featureInput, BarrierTemplatePath: path})
+			continue
+		case "wave_two", "wave_three", "wave_nose_end":
+		default:
 			return nil, fmt.Errorf("wave feature %d has unsupported subtype %q", i, kind)
 		}
-		fields["feature_type"] = kind
 		material, ok := materialSets[kind]
 		if !ok {
 			var err error
@@ -187,9 +201,7 @@ func BarrierWaveFeaturesFromGeoJSON(fc *geojson.FeatureCollection, opt RoadModel
 			}
 			materialSets[kind] = material
 		}
-		row := featureFieldsFromGeoJSON(fields)
-		row["type"] = "barrier_" + kind
-		features = append(features, LineFeature{FeatureInput: FeatureInput{BuildType: BuildTypeBarrierWave, Geom: f.Geometry, Fields: fields, Features: []FeatureFields{row}}, Material: material, UV: UVOptions{Mapping: UVMappingSweep, RepeatX: 1, RepeatY: 1}})
+		features = append(features, LineFeature{FeatureInput: featureInput, Material: material, UV: UVOptions{Mapping: UVMappingSweep, RepeatX: 1, RepeatY: 1}})
 	}
 	if len(features) == 0 {
 		return nil, fmt.Errorf("no supported wave barrier features")
