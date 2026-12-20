@@ -353,6 +353,10 @@ func templateRailBackNormal(panel templateRailInstance) (float64, float64) {
 }
 
 func templateRailStraightSegment(start, end [3]float32, baseHeight float32) []templateRailInstance {
+	return templateRailSegmentInstances(start, end, baseHeight, guardrailTemplateLength)
+}
+
+func templateRailSegmentInstances(start, end [3]float32, baseHeight float32, templateLength float64) []templateRailInstance {
 	dx := float64(end[0]) - float64(start[0])
 	dy := float64(end[1]) - float64(start[1])
 	dz := float64(end[2]) - float64(start[2])
@@ -366,12 +370,12 @@ func templateRailStraightSegment(start, end [3]float32, baseHeight float32) []te
 	sp, cp := math.Sincos(math.Atan2(dy, horizontal) / 2)
 	rotation := [4]float32{float32(sy * sp), float32(sy * cp), float32(cy * sp), float32(cy * cp)}
 	var instances []templateRailInstance
-	for offset := 0.; offset < length-1e-6; offset += guardrailTemplateLength {
-		part := math.Min(guardrailTemplateLength, length-offset)
+	for offset := 0.; offset < length-1e-6; offset += templateLength {
+		part := math.Min(templateLength, length-offset)
 		fraction := offset / length
 		instances = append(instances, templateRailInstance{
 			translation: [3]float32{start[0] + float32(dx*fraction), start[1] + float32(dy*fraction) + baseHeight, start[2] + float32(dz*fraction)},
-			rotation:    rotation, scale: [3]float32{float32(part / guardrailTemplateLength), 1, 1},
+			rotation:    rotation, scale: [3]float32{float32(part / templateLength), 1, 1},
 		})
 	}
 	return instances
