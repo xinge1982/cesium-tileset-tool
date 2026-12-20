@@ -14,15 +14,15 @@ import (
 
 // 负责把局部几何真正写�?glTF primitive�1�7?
 type SurfaceBuilder struct {
-	doc                      *gltf.Document
-	materials                *MaterialResolver
-	metadata                 *FeatureMetadataBuilder
-	projector                *RoadSurfaceProjector
-	profiles                 *ProfileFactory
-	lineProjectMode          string
-	sampleStep               float32
-	instancedModels          map[string]int
-	guardrailTemplateLengths map[int]float64
+	doc                         *gltf.Document
+	materials                   *MaterialResolver
+	metadata                    *FeatureMetadataBuilder
+	projector                   *RoadSurfaceProjector
+	profiles                    *ProfileFactory
+	lineProjectMode             string
+	sampleStep                  float32
+	instancedModels             map[string]int
+	guardrailTemplateDimensions map[int]GuardrailTemplateDimensions
 }
 
 // 根据道路标线中心线生成可渲染的 glTF 面片。

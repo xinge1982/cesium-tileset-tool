@@ -376,9 +376,13 @@ func templateRailMidpoint(instance templateRailInstance) [3]float32 {
 }
 
 func templateRailPoint(instance templateRailInstance, fraction float32) [3]float32 {
+	return templateRailPointAtLength(instance, guardrailTemplateLength, fraction)
+}
+
+func templateRailPointAtLength(instance templateRailInstance, length float64, fraction float32) [3]float32 {
 	p := instance.translation
 	x, y, z, w := instance.rotation[0], instance.rotation[1], instance.rotation[2], instance.rotation[3]
-	distance := float32(guardrailTemplateLength) * fraction * instance.scale[0]
+	distance := float32(length) * fraction * instance.scale[0]
 	p[0] += distance * (1 - 2*(y*y+z*z))
 	p[1] += distance * 2 * (x*y + w*z)
 	p[2] += distance * 2 * (x*z - w*y)

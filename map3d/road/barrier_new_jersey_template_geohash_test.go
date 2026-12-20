@@ -114,7 +114,7 @@ func TestNewJerseyTemplateGeohashSlices(t *testing.T) {
 	}
 
 	var templates [len(codes)]string
-	var lengths [len(codes)]float64
+	var dimensions [len(codes)]common.GuardrailTemplateDimensions
 	for i, code := range codes {
 		if !used[i] {
 			continue
@@ -124,7 +124,7 @@ func TestNewJerseyTemplateGeohashSlices(t *testing.T) {
 			filename = filepath.Join(t.TempDir(), code+".glb")
 			writeNewJerseyFixtureTemplate(t, filename, code == "21")
 		}
-		templates[i], lengths[i] = filename, newJerseyTemplateLength(t, filename)
+		templates[i], dimensions[i] = filename, newJerseyFixtureDimensions(t, filename)
 	}
 
 	batches := make([][len(codes)][]templateRailInstance, len(cells))
@@ -137,21 +137,16 @@ func TestNewJerseyTemplateGeohashSlices(t *testing.T) {
 		}
 		before := placed[modelIndex]
 		for _, line := range lines {
-			for j := 1; j < len(line.Points); j++ {
-				start, end := line.Points[j-1], line.Points[j]
-				// Match the rigid builder's side convention for off-centre templates.
-				if featureFieldInt64(feature.Fields, "direction") != 2 {
-					start, end = end, start
+			for _, tr := range common.GuardrailTemplateLine(line, dimensions[modelIndex], featureFieldInt64(feature.Fields, "direction") != 2) {
+				instance := templateRailInstance{
+					translation: tr.Translation, rotation: tr.Rotation, scale: tr.Scale, feature: i,
 				}
-				for _, instance := range templateRailSegmentInstances(start, end, 0, lengths[modelIndex]) {
-					instance.feature = i
-					owner := waveCellOwner(templateRailMidpoint(instance), cells)
-					if owner < 0 {
-						t.Fatalf("feature %v: instance midpoint outside Geohash cells", feature.Fields["id"])
-					}
-					batches[owner][modelIndex] = append(batches[owner][modelIndex], instance)
-					placed[modelIndex]++
+				owner := waveCellOwner(templateRailPointAtLength(instance, dimensions[modelIndex].Length, .5), cells)
+				if owner < 0 {
+					t.Fatalf("feature %v: instance midpoint outside Geohash cells", feature.Fields["id"])
 				}
+				batches[owner][modelIndex] = append(batches[owner][modelIndex], instance)
+				placed[modelIndex]++
 			}
 		}
 		if placed[modelIndex] == before {
@@ -201,7 +196,7 @@ func TestNewJerseyTemplateGeohashSlices(t *testing.T) {
 			}
 			for j, instance := range instances {
 				if tr[j] != instance.translation || rotations[j] != instance.rotation || scales[j] != instance.scale ||
-					waveCellOwner(templateRailMidpoint(instance), cells) != i {
+					waveCellOwner(templateRailPointAtLength(instance, dimensions[modelIndex].Length, .5), cells) != i {
 					t.Fatalf("%s: invalid transform or owner for instance %d", relative, j)
 				}
 			}
@@ -234,7 +229,7 @@ func TestNewJerseyTemplateGeohashSlices(t *testing.T) {
 		filename, len(root.Root.Children), written[0], written[1], written[2])
 }
 
-func newJerseyTemplateLength(t *testing.T, filename string) float64 {
+func newJerseyFixtureDimensions(t *testing.T, filename string) common.GuardrailTemplateDimensions {
 	t.Helper()
 	doc, err := gltf.Open(filename)
 	if err != nil {
@@ -257,7 +252,7 @@ func newJerseyTemplateLength(t *testing.T, filename string) float64 {
 		math.IsNaN(maxv[0]) || math.IsInf(maxv[0], 0) {
 		t.Fatalf("%s: expected a ground-level start at X=0 and positive length along +X", filename)
 	}
-	return maxv[0]
+	return common.GuardrailTemplateDimensions{Length: maxv[0], MinZ: minv[2], MaxZ: maxv[2]}
 }
 
 // Generate replaceable visual fixtures from the existing rigid-barrier mesh.
@@ -267,7 +262,7 @@ func writeNewJerseyFixtureTemplate(t *testing.T, filename string, withRail bool)
 	doc := gltf.NewDocument()
 	materials := NewMaterialResolver(doc)
 	builder := NewSurfaceBuilder(doc, materials, nil, nil, "", 0)
-	grey := MaterialRef{Color: "#A5A5A5", Mode: MaterialModeColor}
+	grey := MaterialRef{Color: "#9B9890", Mode: MaterialModeColor}
 	primitives, err := builder.BuildNewJerseyBarrier(LineFeature{
 		FeatureInput: FeatureInput{BuildType: BuildTypeBarrierRigid, Fields: FeatureFields{"direction": 2}},
 		Width:        .72, Height: height,
@@ -276,11 +271,13 @@ func writeNewJerseyFixtureTemplate(t *testing.T, filename string, withRail bool)
 	if err != nil {
 		t.Fatal(err)
 	}
+	setJerseyFixtureMaterial(doc.Materials[*primitives[0].Material], "Concrete", 0, .93)
 	if withRail {
-		steel, err := materials.ResolveMaterial(MaterialRef{Color: "#737B84", Mode: MaterialModeColor})
+		steel, err := materials.ResolveMaterial(MaterialRef{Color: "#A5ADB5", Mode: MaterialModeColor})
 		if err != nil {
 			t.Fatal(err)
 		}
+		setJerseyFixtureMaterial(doc.Materials[steel], "Galvanized steel", .85, .38)
 		profiles := common.NewProfileFactory()
 		for _, member := range []struct {
 			startX, endX, baseY, height float32
@@ -310,4 +307,12 @@ func writeNewJerseyFixtureTemplate(t *testing.T, filename string, withRail bool)
 	if err := gltf.SaveBinary(doc, filename); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func setJerseyFixtureMaterial(material *gltf.Material, name string, metallic, roughness float64) {
+	material.Name = name
+	material.PBRMetallicRoughness.MetallicFactor = gltf.Float(metallic)
+	material.PBRMetallicRoughness.RoughnessFactor = gltf.Float(roughness)
+	material.EmissiveFactor = [3]float64{}
+	delete(material.Extensions, "KHR_materials_emissive_strength")
 }
