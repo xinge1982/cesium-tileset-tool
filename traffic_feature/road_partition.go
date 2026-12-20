@@ -35,7 +35,11 @@ func roadPartitionCountQuery(table GeoTable, source config.TilesetSourceConfig, 
 		if offset == 0 {
 			offset = .230
 		}
-		padding := math.Max(.5, offset+diameter/2+.1)
+		sweepPadding, err := road.BarrierSweepPadding(barrierSubtypeOptions(source.Road))
+		if err != nil {
+			return "", nil, err
+		}
+		padding := math.Max(sweepPadding, math.Max(.5, offset+diameter/2+.1))
 		spatial = fmt.Sprintf("ST_DWithin(ST_Transform(t.%s,4326)::geography, p.bbox::geography, ?)", quoteIdentifier(geometry))
 		args = append(args, padding)
 	}

@@ -145,6 +145,15 @@ Tilesets:
             "6": new_jersey
             "21": new_jersey_with_rail
             "25": new_jersey_without_rail
+            "1": road_curb
+            "5": concrete_wall
+          barrierSweeps:
+            road_curb:
+              width: 0.13
+              height: 0.15
+            concrete_wall:
+              width: 0.30
+              height: 1.00
           newJerseyTemplates:
             new_jersey: networks/models/road/new-jersey-6.glb
             new_jersey_with_rail: networks/models/road/new-jersey-21.glb
@@ -163,6 +172,12 @@ Tilesets:
             wave_nose_end:
               rail:
                 texturePath: networks/texture/road/bd_01.png
+            road_curb:
+              rail:
+                texturePath: networks/texture/road/lys.png
+            concrete_wall:
+              rail:
+                texturePath: networks/texture/road/snq_01.png
           centerlineTable:
             name: hdroad1117
             primaryKey: hroad_id

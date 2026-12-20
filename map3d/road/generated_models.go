@@ -41,6 +41,7 @@ type RoadModelOptions struct {
 	WaveSubtypeField   string
 	WaveSubtypeMapping map[string]string
 	NewJerseyTemplates map[string]string
+	BarrierSweeps      map[string]BarrierSweepProfile
 	Posts              common.GuardrailPostOptions
 	Chains             common.SidewallChainOptions
 	BuildOptions       *BuildOptions
@@ -149,6 +150,9 @@ func BarrierWaveFeaturesFromGeoJSON(fc *geojson.FeatureCollection, opt RoadModel
 	if err := ValidateRoadMaterials(BuildTypeBarrierWave, opt.Materials, opt.MaterialOverrides); err != nil {
 		return nil, err
 	}
+	if _, err := BarrierSweepPadding(opt); err != nil {
+		return nil, err
+	}
 	materialSets := map[string]MaterialSet{}
 	if err := validateRoadModelGeometry(fc, false); err != nil {
 		return nil, err
@@ -188,7 +192,7 @@ func BarrierWaveFeaturesFromGeoJSON(fc *geojson.FeatureCollection, opt RoadModel
 			}
 			features = append(features, LineFeature{FeatureInput: featureInput, BarrierTemplatePath: path})
 			continue
-		case "wave_two", "wave_three", "wave_nose_end":
+		case "wave_two", "wave_three", "wave_nose_end", "road_curb", "concrete_wall":
 		default:
 			return nil, fmt.Errorf("wave feature %d has unsupported subtype %q", i, kind)
 		}
@@ -201,7 +205,15 @@ func BarrierWaveFeaturesFromGeoJSON(fc *geojson.FeatureCollection, opt RoadModel
 			}
 			materialSets[kind] = material
 		}
-		features = append(features, LineFeature{FeatureInput: featureInput, Material: material, UV: UVOptions{Mapping: UVMappingSweep, RepeatX: 1, RepeatY: 1}})
+		line := LineFeature{FeatureInput: featureInput, Material: material, UV: UVOptions{Mapping: UVMappingSweep, RepeatX: 1, RepeatY: 1}}
+		if kind == "road_curb" || kind == "concrete_wall" {
+			profile, err := barrierSweepProfile(kind, opt.BarrierSweeps)
+			if err != nil {
+				return nil, err
+			}
+			line.Width, line.Height = profile.Width, profile.Height
+		}
+		features = append(features, line)
 	}
 	if len(features) == 0 {
 		return nil, fmt.Errorf("no supported wave barrier features")

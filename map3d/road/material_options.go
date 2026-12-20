@@ -27,7 +27,7 @@ func ValidateRoadMaterials(buildType BuildType, materials map[string]RoadMateria
 		subtypes = map[string]bool{"road_marking_solid": true, "road_marking_dashed": true}
 	case BuildTypeBarrierWave:
 		parts = map[string]bool{"rail": true, "post": true}
-		subtypes = map[string]bool{"wave_two": true, "wave_three": true, "wave_nose_end": true}
+		subtypes = map[string]bool{"wave_two": true, "wave_three": true, "wave_nose_end": true, "road_curb": true, "concrete_wall": true}
 	default:
 		return fmt.Errorf("unsupported road material build type %q", buildType)
 	}
@@ -102,11 +102,15 @@ func ResolveRoadMaterials(buildType BuildType, subtype, texturePath string, mate
 		}
 		return MaterialSet{Top: choose("top", legacy(MaterialRef{}))}, nil
 	case BuildTypeBarrierWave:
-		if subtype != "wave_two" && subtype != "wave_three" && subtype != "wave_nose_end" {
+		switch subtype {
+		case "road_curb", "concrete_wall":
+			return MaterialSet{Top: choose("rail", legacy(color("#A5A39D")))}, nil
+		case "wave_two", "wave_three", "wave_nose_end":
+			// Historically TexturePath applies only to the board; keep unconfigured posts gray.
+			return MaterialSet{Top: choose("rail", legacy(color("#B8BDC5"))), Side: choose("post", color("#8D949C"))}, nil
+		default:
 			return MaterialSet{}, fmt.Errorf("unsupported wave material subtype %q", subtype)
 		}
-		// Historically TexturePath applies only to the board; keep unconfigured posts gray.
-		return MaterialSet{Top: choose("rail", legacy(color("#B8BDC5"))), Side: choose("post", color("#8D949C"))}, nil
 	}
 	return MaterialSet{}, fmt.Errorf("unsupported road material build type %q", buildType)
 }

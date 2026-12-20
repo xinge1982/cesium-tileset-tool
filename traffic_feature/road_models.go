@@ -49,7 +49,11 @@ func ResolveModelSource(source config.TilesetSourceConfig) (string, error) {
 			return "", fmt.Errorf("source %s requires road generation settings", source.ID)
 		}
 		switch source.Road.BuildType {
-		case string(road.BuildTypeRoadSurface), string(road.BuildTypeBarrierWave), string(road.BuildTypeRoadMarkSurface):
+		case string(road.BuildTypeRoadSurface), string(road.BuildTypeRoadMarkSurface):
+		case string(road.BuildTypeBarrierWave):
+			if _, err := road.BarrierSweepPadding(barrierSubtypeOptions(source.Road)); err != nil {
+				return "", fmt.Errorf("source %s: %w", source.ID, err)
+			}
 		case string(road.BuildTypeRoadMarking):
 			if err := roadMarkingOptionsFromConfig(source.Road.Marking).Validate(); err != nil {
 				return "", fmt.Errorf("source %s: %w", source.ID, err)
@@ -251,14 +255,13 @@ func generateRoadSourceModels(ctx context.Context, table GeoTable, leaves []*Geo
 		sourceLog.Infof("Building road models: target_tiles=%d", len(hashes))
 		sourceDir := fmt.Sprintf("source-%d", i)
 		sourceOutput := filepath.Join(stagingDir, sourceDir)
-		result, err := road.BuildRoadModelSlices(ctx, road.RoadModelInput{Features: collection, Centerlines: centerlines, Surfaces: surfaces}, road.RoadModelOptions{
-			BuildType: road.BuildType(options.BuildType), OutputDir: sourceOutput,
-			Geohashes: hashes, ModelsOnly: true, IntersectBound: &bounds, TexturePath: options.TexturePath, Materials: materials, MaterialOverrides: overrides,
-			WaveSubtype: options.WaveSubtype, WaveSubtypeField: options.WaveSubtypeField, WaveSubtypeMapping: options.WaveSubtypeMapping,
-			NewJerseyTemplates: options.NewJerseyTemplates,
-			Posts:              roadcommon.GuardrailPostOptions{Diameter: p.Diameter, TopAboveBoardCenter: p.TopAboveBoardCenter, Height: p.Height, Spacing: p.Spacing, LateralOffset: p.LateralOffset, RadialSegments: p.RadialSegments},
-			Marking:            roadMarkingOptionsFromConfig(options.Marking),
-		})
+		buildOptions := barrierSubtypeOptions(options)
+		buildOptions.BuildType, buildOptions.OutputDir = road.BuildType(options.BuildType), sourceOutput
+		buildOptions.Geohashes, buildOptions.ModelsOnly, buildOptions.IntersectBound = hashes, true, &bounds
+		buildOptions.TexturePath, buildOptions.Materials, buildOptions.MaterialOverrides = options.TexturePath, materials, overrides
+		buildOptions.Posts = roadcommon.GuardrailPostOptions{Diameter: p.Diameter, TopAboveBoardCenter: p.TopAboveBoardCenter, Height: p.Height, Spacing: p.Spacing, LateralOffset: p.LateralOffset, RadialSegments: p.RadialSegments}
+		buildOptions.Marking = roadMarkingOptionsFromConfig(options.Marking)
+		result, err := road.BuildRoadModelSlices(ctx, road.RoadModelInput{Features: collection, Centerlines: centerlines, Surfaces: surfaces}, buildOptions)
 		if err != nil {
 			return nil, nil, fmt.Errorf("generate %s geometry: %w", source.Table.Name, err)
 		}
@@ -428,6 +431,20 @@ func roadSourceRelation(table config.TableConfig) (name, geometry, primaryKey st
 		primaryKey = "id"
 	}
 	return
+}
+
+func barrierSubtypeOptions(source *config.GeneratedRoadConfig) road.RoadModelOptions {
+	var profiles map[string]road.BarrierSweepProfile
+	if len(source.BarrierSweeps) > 0 {
+		profiles = make(map[string]road.BarrierSweepProfile, len(source.BarrierSweeps))
+		for kind, profile := range source.BarrierSweeps {
+			profiles[kind] = road.BarrierSweepProfile{Width: profile.Width, Height: profile.Height}
+		}
+	}
+	return road.RoadModelOptions{
+		WaveSubtype: source.WaveSubtype, WaveSubtypeField: source.WaveSubtypeField, WaveSubtypeMapping: source.WaveSubtypeMapping,
+		NewJerseyTemplates: source.NewJerseyTemplates, BarrierSweeps: profiles,
+	}
 }
 
 // Use identical business category selection for refinement and mesh generation.

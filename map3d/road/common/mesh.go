@@ -515,6 +515,23 @@ func (b *SurfaceBuilder) BuildNewJerseyBarrier(feature LineFeature, lines []Loca
 		height = 0.81
 	}
 
+	return b.buildSweptBarrier(feature, lines, width, height, buildNewJerseyBarrierMesh)
+}
+
+// BuildConcreteWall sweeps a closed rectangular section over the original line.
+func (b *SurfaceBuilder) BuildConcreteWall(feature LineFeature, lines []LocalLine) ([]*gltf.Primitive, error) {
+	if len(lines) == 0 {
+		return nil, fmt.Errorf("concrete wall lines are empty")
+	}
+	if feature.Width <= 0 || feature.Height <= 0 {
+		return nil, fmt.Errorf("concrete wall width and height must be positive")
+	}
+	return b.buildSweptBarrier(feature, lines, feature.Width, feature.Height, buildConcreteWallMesh)
+}
+
+type sweptBarrierMesh func(LocalLine, float32, float32, int) ([][3]float32, [][3]float32, [][2]float32, []uint32, error)
+
+func (b *SurfaceBuilder) buildSweptBarrier(feature LineFeature, lines []LocalLine, width, height float32, buildMesh sweptBarrierMesh) ([]*gltf.Primitive, error) {
 	materialSet := feature.Material
 	materialSet.Top.DoubleSided = true
 	materialSet.Side.DoubleSided = true
@@ -524,7 +541,7 @@ func (b *SurfaceBuilder) BuildNewJerseyBarrier(feature LineFeature, lines []Loca
 		return nil, err
 	}
 	if materials.Top < 0 {
-		return nil, fmt.Errorf("new jersey barrier material is invalid")
+		return nil, fmt.Errorf("swept barrier material is invalid")
 	}
 
 	var batchPos [][3]float32
@@ -534,7 +551,7 @@ func (b *SurfaceBuilder) BuildNewJerseyBarrier(feature LineFeature, lines []Loca
 
 	direction := curbDirection(feature.Fields)
 	for _, line := range lines {
-		pos, normals, uv, indices, err := buildNewJerseyBarrierMesh(line, width, height, direction)
+		pos, normals, uv, indices, err := buildMesh(line, width, height, direction)
 		if err != nil {
 			return nil, err
 		}

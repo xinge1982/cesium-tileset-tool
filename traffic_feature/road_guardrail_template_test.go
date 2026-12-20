@@ -45,9 +45,11 @@ func TestGenerateAllGeoHashTileYuewuGuardrailTemplates(t *testing.T) {
 	for subtype, path := range source.Road.NewJerseyTemplates {
 		source.Road.NewJerseyTemplates[subtype] = filepath.Join("..", filepath.FromSlash(path))
 	}
-	noseMaterial := source.Road.MaterialOverrides["wave_nose_end"]["rail"]
-	noseMaterial.TexturePath = filepath.Join("..", filepath.FromSlash(noseMaterial.TexturePath))
-	source.Road.MaterialOverrides["wave_nose_end"]["rail"] = noseMaterial
+	for _, subtype := range []string{"wave_nose_end", "road_curb", "concrete_wall"} {
+		material := source.Road.MaterialOverrides[subtype]["rail"]
+		material.TexturePath = filepath.Join("..", filepath.FromSlash(material.TexturePath))
+		source.Road.MaterialOverrides[subtype]["rail"] = material
+	}
 	table := GeoTable{PartitionTableName: "road_parts", TilesetSplitLevel: 6, GeoTableNames: []string{source.Table.Name},
 		TilesetSources: map[string]config.TilesetSourceConfig{source.Table.Name: source}}
 	prior := AllTiles
@@ -55,15 +57,18 @@ func TestGenerateAllGeoHashTileYuewuGuardrailTemplates(t *testing.T) {
 	t.Cleanup(func() { AllTiles = prior })
 
 	_, params, err := roadPartitionCountQuery(table, source, "", 6, projectBound{120, 30, 122, 32})
-	if err != nil || fmt.Sprint(params[len(params)-1]) != "[15 16 21 22 25 6 7]" {
+	if err != nil || fmt.Sprint(params[len(params)-1]) != "[1 15 16 21 22 25 5 6 7]" {
 		t.Fatalf("wrong subtype filter for partition counts: %v, %v", params, err)
+	}
+	if padding, ok := params[0].(float64); !ok || padding < .51 {
+		t.Fatalf("counting radius does not cover curb miters: %v", params[0])
 	}
 	west := geohash.EncodeWithPrecision(31, 121, 6)
 	cell := geohash.BoundingBox(west)
 	x, y := cell.MaxLng, (cell.MinLat+cell.MaxLat)/2
 	east := geohash.EncodeWithPrecision(y, x+.00005, 6)
 	rows := sqlmock.NewRows([]string{"geometry", "properties", "cursor_key"})
-	codes := []int{6, 7, 15, 16, 21, 22, 25}
+	codes := []int{1, 5, 6, 7, 15, 16, 21, 22, 25}
 	for i, code := range codes {
 		startX, endX := x-.00012, x+.00012
 		if code == 21 {
@@ -80,7 +85,7 @@ func TestGenerateAllGeoHashTileYuewuGuardrailTemplates(t *testing.T) {
 	}
 	db, mock := roadMockDB(t)
 	mock.ExpectQuery(`SELECT parent.geohash, parent.level, parent.total_count`).
-		WillReturnRows(sqlmock.NewRows([]string{"geohash", "level", "total_count"}).AddRow(west, 6, 7).AddRow(east, 6, 7))
+		WillReturnRows(sqlmock.NewRows([]string{"geohash", "level", "total_count"}).AddRow(west, 6, len(codes)).AddRow(east, 6, len(codes)))
 	mock.ExpectQuery(`SELECT ST_AsGeoJSON.*FROM "public"."hdpsidewall".*t."bxdl"::text IN`).WillReturnRows(rows)
 	mock.ExpectQuery(`SELECT ST_AsGeoJSON.*FROM "hdroad1117"`).
 		WillReturnRows(sqlmock.NewRows([]string{"geometry", "properties", "cursor_key"}))
@@ -100,7 +105,7 @@ func TestGenerateAllGeoHashTileYuewuGuardrailTemplates(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, subtype := range []string{"wave_two", "wave_three", "wave_nose_end", "new_jersey", "new_jersey_without_rail"} {
+		for _, subtype := range []string{"wave_two", "wave_three", "wave_nose_end", "new_jersey", "new_jersey_without_rail", "road_curb", "concrete_wall"} {
 			// The shared metadata table retains all source records.
 			if !bytes.Contains(raw, []byte("barrier_"+subtype)) {
 				t.Fatalf("%s missing metadata for %s", hash, subtype)

@@ -133,10 +133,17 @@ type GeneratedRoadConfig struct {
 	WaveSubtypeField   string                                            `yaml:"waveSubtypeField" json:"waveSubtypeField"`
 	WaveSubtypeMapping map[string]string                                 `yaml:"waveSubtypeMapping" json:"waveSubtypeMapping"`
 	NewJerseyTemplates map[string]string                                 `yaml:"newJerseyTemplates,omitempty" json:"newJerseyTemplates,omitempty"`
+	BarrierSweeps      map[string]GeneratedBarrierSweepConfig            `yaml:"barrierSweeps,omitempty" json:"barrierSweeps,omitempty"`
 	FilterField        string                                            `yaml:"filterField" json:"filterField"`
 	FilterValues       []string                                          `yaml:"filterValues" json:"filterValues"`
 	Posts              GeneratedRoadPostConfig                           `yaml:"posts" json:"posts"`
 	Marking            GeneratedRoadMarkingConfig                        `yaml:"marking,omitempty" json:"marking,omitempty"`
+}
+
+// Specify the fixed swept section dimensions in metres.
+type GeneratedBarrierSweepConfig struct {
+	Width  float32 `yaml:"width,omitempty" json:"width,omitempty"`
+	Height float32 `yaml:"height,omitempty" json:"height,omitempty"`
 }
 
 // Configure markings. Width, height and dash settings apply to line markings.

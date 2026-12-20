@@ -271,6 +271,20 @@ func buildNewJerseyBarrierMesh(line LocalLine, width, height float32, direction 
 	return pos, normals, uv, indices, nil
 }
 
+func buildConcreteWallMesh(line LocalLine, width, height float32, direction int) ([][3]float32, [][3]float32, [][2]float32, []uint32, error) {
+	points := [][2]float32{{0, 0}, {width, 0}, {width, height}, {0, height}}
+	sign := float32(1)
+	if direction == 2 {
+		sign = -1
+		// Reverse the profile order when mirroring it to keep outward normals.
+		points = [][2]float32{{0, height}, {width, height}, {width, 0}, {0, 0}}
+	}
+	profile := Profile2D{Name: "concrete_wall", Points: points, Closed: true}
+	return NewProfileFactory().SweepProfileMesh(profile, line, SweepMeshOptions{
+		LateralSign: sign, RepeatU: 1, CloseCaps: true, HardEdges: true,
+	})
+}
+
 // 从 FeatureFields 中安全读取整数属性。
 // 支持输入类型:
 //
