@@ -188,6 +188,10 @@ road:
 
 ## 范围筛选和批量读取
 
+道路分片细分开始前会检查分片表的 `bbox` GiST 与 `(level, parent_hash)` B-tree。道路源、中心线及参与高程投影的参考路面会检查 `ST_Transform(geom, 4326)` 的 geometry GiST 和分页游标的 B-tree。游标已经是可用 B-tree 索引的首列时可直接复用，例如主键索引。护栏与线状标线还会检查距离查询使用的 geography GiST。缺失的索引由编译账号建立。
+
+线状标线分片统计会在同一 SQL 中计算项目范围内的最大搜索半径，先用这一上限筛选候选，再按每条标线的实际宽度统计。
+
 `generateRoadSourceModels` 解析的同一 `bound` 会传给道路源和 `centerlineTable` 的数据库读取。每批查询均使用 `ST_Intersects(ST_Transform(geom,4326), ST_MakeEnvelope(...,4326))`，并保留原有分类过滤；跨越范围边界的要素读取完整几何，不在 SQL 中裁断，也不会把范围外的全表几何读入 Go。
 
 `road.batchSize` 控制每批记录数，默认 1000（省略或设为 0），负数报错；中心线继承对应道路源的批大小。采用原生主键顺序的 `ORDER BY primaryKey ASC LIMIT batchSize`，后续批次追加 `primaryKey > lastKey`，不使用大 OFFSET，也不长期持有覆盖全表结果集的 `Rows()`。`table.primaryKey` 应为真实、非空且唯一的单列主键，默认 `id`；支持常用 bigint、字符串等可排序主键。分页游标保留驱动返回的主键类型，业务属性仍保留大整数精度和 Z。

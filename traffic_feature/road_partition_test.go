@@ -45,28 +45,67 @@ func roadTestTable() GeoTable {
 	}}
 }
 
-func expectRoadGeographyIndexLookup(mock sqlmock.Sqlmock, relation, indexName string) *sqlmock.ExpectedQuery {
+func expectRoadIndexLookup(mock sqlmock.Sqlmock, relation, indexName string) *sqlmock.ExpectedQuery {
 	mock.ExpectBegin()
 	mock.ExpectExec(`SELECT pg_advisory_xact_lock`).WithArgs(relation).WillReturnResult(sqlmock.NewResult(0, 0))
-	return mock.ExpectQuery(`SELECT i.indisvalid AS valid`).WithArgs(relation, indexName)
+	return mock.ExpectQuery(`SELECT .*AS valid`).WithArgs(relation, indexName)
 }
 
-func TestEnsureRoadSourceGeographyIndexes(t *testing.T) {
-	db, mock := roadMockDB(t)
-	sources := []config.TilesetSourceConfig{
-		{Table: config.TableConfig{Name: "public.hdpsidewall", GeometryField: "shape"}},
-		{Table: config.TableConfig{Name: "faces", Schema: "survey"}},
-	}
-	expectRoadGeographyIndexLookup(mock, `"public"."hdpsidewall"`, "idx_hdpsidewall_geog_4326_gist").
-		WillReturnRows(sqlmock.NewRows([]string{"valid"}).AddRow(true))
+func expectRoadCursorLookup(mock sqlmock.Sqlmock, relation, column string, exists bool) {
+	mock.ExpectBegin()
+	mock.ExpectExec(`SELECT pg_advisory_xact_lock`).WithArgs(relation).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectQuery(`SELECT EXISTS.*pg_catalog.pg_index`).WithArgs(relation, column).
+		WillReturnRows(sqlmock.NewRows([]string{"exists"}).AddRow(exists))
+}
+
+func expectExistingRoadIndex(mock sqlmock.Sqlmock, relation, name string) {
+	expectRoadIndexLookup(mock, relation, name).WillReturnRows(sqlmock.NewRows([]string{"valid"}).AddRow(true))
 	mock.ExpectCommit()
-	expectRoadGeographyIndexLookup(mock, `"survey"."faces"`, "idx_faces_geog_4326_gist").
+}
+
+func expectRoadPartitionIndexes(mock sqlmock.Sqlmock, relation, name string) {
+	expectExistingRoadIndex(mock, relation, "idx_"+name+"_bbox")
+	expectExistingRoadIndex(mock, relation, "idx_"+name+"_level_parent_hash")
+}
+
+func TestEnsureRoadBuildIndexes(t *testing.T) {
+	db, mock := roadMockDB(t)
+	source := config.TilesetSourceConfig{
+		Table: config.TableConfig{Schema: "public", Name: "marking", GeometryField: "shape"},
+		Road: &config.GeneratedRoadConfig{
+			BuildType:       "road_marking",
+			CenterlineTable: &config.TableConfig{Name: "survey.centers", PrimaryKey: "hroad_id"},
+			Marking:         config.GeneratedRoadMarkingConfig{SurfaceTable: &config.TableConfig{Name: "survey.faces"}},
+		},
+	}
+	expectExistingRoadIndex(mock, `"survey"."road_parts"`, "idx_road_parts_bbox")
+	expectRoadIndexLookup(mock, `"survey"."road_parts"`, "idx_road_parts_level_parent_hash").
 		WillReturnRows(sqlmock.NewRows([]string{"valid"}))
 	mock.ExpectExec("SET LOCAL statement_timeout = 0").WillReturnResult(sqlmock.NewResult(0, 0))
-	mock.ExpectExec(regexp.QuoteMeta(`CREATE INDEX "idx_faces_geog_4326_gist" ON "survey"."faces" USING gist ((ST_Transform("geom", 4326)::geography))`)).
+	mock.ExpectExec(regexp.QuoteMeta(`CREATE INDEX "idx_road_parts_level_parent_hash" ON "survey"."road_parts" USING btree ("level", "parent_hash")`)).
 		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectCommit()
-	if err := ensureRoadSourceGeographyIndexes(db, sources); err != nil {
+	expectRoadIndexLookup(mock, `"public"."marking"`, "idx_marking_shape_4326_gist").
+		WillReturnRows(sqlmock.NewRows([]string{"valid"}))
+	mock.ExpectExec("SET LOCAL statement_timeout = 0").WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(regexp.QuoteMeta(`CREATE INDEX "idx_marking_shape_4326_gist" ON "public"."marking" USING gist ((ST_Transform("shape", 4326)))`)).
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectCommit()
+	expectRoadCursorLookup(mock, `"public"."marking"`, "id", true)
+	mock.ExpectCommit()
+	expectExistingRoadIndex(mock, `"public"."marking"`, "idx_marking_geog_4326_gist")
+	expectExistingRoadIndex(mock, `"survey"."centers"`, "idx_centers_geom_4326_gist")
+	expectRoadCursorLookup(mock, `"survey"."centers"`, "hroad_id", false)
+	mock.ExpectQuery(`SELECT .*AS valid`).WithArgs(`"survey"."centers"`, "idx_centers_hroad_id_cursor").
+		WillReturnRows(sqlmock.NewRows([]string{"valid"}))
+	mock.ExpectExec("SET LOCAL statement_timeout = 0").WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(regexp.QuoteMeta(`CREATE INDEX "idx_centers_hroad_id_cursor" ON "survey"."centers" USING btree ("hroad_id")`)).
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectCommit()
+	expectExistingRoadIndex(mock, `"survey"."faces"`, "idx_faces_geom_4326_gist")
+	expectRoadCursorLookup(mock, `"survey"."faces"`, "id", true)
+	mock.ExpectCommit()
+	if err := ensureRoadBuildIndexes(db, GeoTable{PartitionTableName: "survey.road_parts"}, []config.TilesetSourceConfig{source, source}); err != nil {
 		t.Fatal(err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
@@ -74,18 +113,17 @@ func TestEnsureRoadSourceGeographyIndexes(t *testing.T) {
 	}
 }
 
-func TestEnsureRoadSourceGeographyIndexesReturnsBuildError(t *testing.T) {
+func TestEnsureRoadBuildIndexReturnsBuildError(t *testing.T) {
 	db, mock := roadMockDB(t)
-	expectRoadGeographyIndexLookup(mock, `"public"."hdpsidewall"`, "idx_hdpsidewall_geog_4326_gist").
+	expectRoadIndexLookup(mock, `"public"."hdpsidewall"`, "idx_hdpsidewall_geog_4326_gist").
 		WillReturnRows(sqlmock.NewRows([]string{"valid"}))
 	mock.ExpectExec("SET LOCAL statement_timeout = 0").WillReturnResult(sqlmock.NewResult(0, 0))
 	buildErr := errors.New("permission denied")
-	mock.ExpectExec(regexp.QuoteMeta(`CREATE INDEX "idx_hdpsidewall_geog_4326_gist" ON "public"."hdpsidewall" USING gist ((ST_Transform("shape", 4326)::geography))`)).
+	ddl := `USING gist ((ST_Transform("shape", 4326)::geography))`
+	mock.ExpectExec(regexp.QuoteMeta(`CREATE INDEX "idx_hdpsidewall_geog_4326_gist" ON "public"."hdpsidewall" ` + ddl)).
 		WillReturnError(buildErr)
 	mock.ExpectRollback()
-	err := ensureRoadSourceGeographyIndexes(db, []config.TilesetSourceConfig{
-		{Table: config.TableConfig{Name: "hdpsidewall", Schema: "public", GeometryField: "shape"}},
-	})
+	err := ensureRoadIndex(db, `"public"."hdpsidewall"`, roadIndex{name: "idx_hdpsidewall_geog_4326_gist", definition: ddl})
 	if !errors.Is(err, buildErr) || !strings.Contains(err.Error(), "idx_hdpsidewall_geog_4326_gist") {
 		t.Fatalf("expected index name and build error, got %v", err)
 	}
@@ -133,8 +171,9 @@ func TestRefineUntilStableIncludesRoadSources(t *testing.T) {
 	previous := AllTiles
 	AllTiles = []GeoTable{roadTestTable()}
 	t.Cleanup(func() { AllTiles = previous })
-	expectRoadGeographyIndexLookup(mock, `"surfaces"`, "idx_surfaces_geog_4326_gist").
-		WillReturnRows(sqlmock.NewRows([]string{"valid"}).AddRow(true))
+	expectRoadPartitionIndexes(mock, `"road_parts"`, "road_parts")
+	expectExistingRoadIndex(mock, `"surfaces"`, "idx_surfaces_geom_4326_gist")
+	expectRoadCursorLookup(mock, `"surfaces"`, "id", true)
 	mock.ExpectCommit()
 	mock.ExpectQuery(`SELECT count\(\*\) FROM "road_parts"`).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(1))
 	mock.ExpectQuery(`SELECT MIN\(level\) FROM "road_parts"`).WillReturnRows(sqlmock.NewRows([]string{"min"}).AddRow(3))
@@ -195,7 +234,8 @@ func TestGenerateAllGeoHashTileRoadMarking(t *testing.T) {
 	AllTiles = []GeoTable{table}
 	t.Cleanup(func() { AllTiles = previous })
 	query, args, err := roadPartitionCountQuery(table, source, "", 6, projectBound{120, 30, 122, 32})
-	if err != nil || !strings.Contains(query, "ST_DWithin") || args[1] != "line_width" {
+	if err != nil || strings.Count(query, "ST_DWithin(") != 2 || !strings.Contains(query, "SELECT COALESCE(MAX(2 *") ||
+		args[1] != "line_width" || args[8] != "line_width" || len(args) != strings.Count(query, "?") {
 		t.Fatal(query, args, err)
 	}
 	coarse := geohash.EncodeWithPrecision(31, 121, 6)
