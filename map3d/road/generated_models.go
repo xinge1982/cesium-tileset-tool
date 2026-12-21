@@ -21,6 +21,13 @@ type RoadModelInput struct {
 	Surfaces    *geojson.FeatureCollection // Optional elevation reference for markings.
 }
 
+// SkippedRoadMarkSurface describes a database feature whose mesh could not be used.
+type SkippedRoadMarkSurface struct {
+	SourceTable string `json:"sourceTable"`
+	FeatureID   string `json:"featureId"`
+	Reason      string `json:"reason"`
+}
+
 // Select a road generator independently of pre-existing device/building GLBs.
 // Bound retains contained features; IntersectBound selects crossings after chain preparation.
 // Geohashes with ModelsOnly let the traffic exporter own the adaptive hierarchy.
@@ -30,6 +37,8 @@ type RoadModelOptions struct {
 
 	// SourceTable identifies the database source in feature-level warnings.
 	SourceTable string
+	// OnSkippedRoadMarkSurface reports a discard as soon as it occurs.
+	OnSkippedRoadMarkSurface func(SkippedRoadMarkSurface)
 
 	BuildType          BuildType
 	OutputDir          string

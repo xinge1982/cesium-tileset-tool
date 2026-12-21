@@ -160,11 +160,12 @@ type roadFeatureReadOptions struct {
 type roadFeatureLoader func(context.Context, config.TableConfig, *config.GeneratedRoadConfig, roadFeatureReadOptions) (*geojson.FeatureCollection, error)
 
 type roadExternalLayout struct {
-	tileset    *Tileset
-	splitLevel int
-	timestamp  string
-	children   []*TileNode
-	count      int
+	onSkippedRoadMarkSurface func(road.SkippedRoadMarkSurface)
+	tileset                  *Tileset
+	splitLevel               int
+	timestamp                string
+	children                 []*TileNode
+	count                    int
 }
 
 // Keep overlapping road exports in this process from replacing each other's models.
@@ -300,6 +301,9 @@ func generateRoadSourceModels(ctx context.Context, table GeoTable, leaves []*Geo
 		sourceOutput := filepath.Join(stagingDir, sourceDir)
 		buildOptions := barrierSubtypeOptions(options)
 		buildOptions.SourceTable = source.Table.Name
+		if layout != nil {
+			buildOptions.OnSkippedRoadMarkSurface = layout.onSkippedRoadMarkSurface
+		}
 		if source.Table.Schema != "" {
 			buildOptions.SourceTable = source.Table.Schema + "." + source.Table.Name
 		}

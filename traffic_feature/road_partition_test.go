@@ -370,6 +370,38 @@ road:
 	if _, err := os.Stat(filepath.Join(dir, "tileset.json")); err != nil {
 		t.Fatal(err)
 	}
+	reportJSON, err := os.ReadFile(filepath.Join(dir, "tileset-generation-report.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Decode the public JSON fields independently of the producer struct.
+	var report struct {
+		Status string `json:"status"`
+		Count  *int   `json:"skippedRoadMarkSurfaceCount"`
+		Items  []struct {
+			SourceTable string `json:"sourceTable"`
+			FeatureID   string `json:"featureId"`
+			Reason      string `json:"reason"`
+		} `json:"skippedRoadMarkSurfaces"`
+	}
+	if err := json.Unmarshal(reportJSON, &report); err != nil {
+		t.Fatal(err)
+	}
+	wantCount := 0
+	if includeInvalid {
+		wantCount = 1
+	}
+	if report.Status != "success" || report.Count == nil || *report.Count != wantCount ||
+		report.Items == nil || len(report.Items) != wantCount {
+		t.Fatalf("unexpected skipped-feature report: %s", reportJSON)
+	}
+	if includeInvalid {
+		item := report.Items[0]
+		if item.SourceTable != "public.road_mark_surface" || item.FeatureID != "9007199254740993" ||
+			!strings.Contains(item.Reason, "invalid road mark surface triangulation") {
+			t.Fatalf("unexpected skip details: %+v", item)
+		}
+	}
 	for _, hash := range []string{west, east} {
 		leaf, subDir := readRoadLeafForTest(t, dir, tileset.Root, "mark-surfaces", hash, table.TilesetSplitLevel)
 		if len(leaf.Children) != 1 || leaf.Children[0].Content == nil {
