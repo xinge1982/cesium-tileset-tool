@@ -2,6 +2,7 @@ package road
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -295,7 +296,8 @@ func buildRoadMarkingGeohashSlices(ctx context.Context, input RoadModelInput, op
 		runtime.Meshes = NewSurfaceBuilder(doc, runtime.Materials, runtime.Metadata, nil, builder.resolveLineProjectionMode(), builder.resolveLineSampleStep())
 	}
 	var build func(int) ([]*gltf.Primitive, error)
-	if opt.BuildType == BuildTypeRoadMarkSurface {
+	surface := opt.BuildType == BuildTypeRoadMarkSurface
+	if surface {
 		plugin, ok := builder.registry.Surface(opt.BuildType)
 		if !ok {
 			return nil, fmt.Errorf("%s plugin is not registered", opt.BuildType)
@@ -320,22 +322,22 @@ func buildRoadMarkingGeohashSlices(ctx context.Context, input RoadModelInput, op
 			return nil, err
 		}
 		primitives, err := build(i)
-		if err != nil {
+		if err != nil && (!surface || !errors.Is(err, common.ErrInvalidRoadMarkSurfaceMesh)) {
 			return nil, fmt.Errorf("build marking %d: %w", i, err)
 		}
-		for _, primitive := range primitives {
-			batch, _, ok, err := readPrimitiveIntoBatch(doc, primitive)
-			if err != nil {
-				return nil, err
-			}
-			if !ok {
-				return nil, fmt.Errorf("invalid marking primitive %d", i)
-			}
-			sourceMeshes[i] = append(sourceMeshes[i], common.RoadSurfaceMesh{
-				Positions: batch.pos, Normals: batch.normals, UVs: batch.uv, Indices: batch.indices,
-			})
-			meshCount++
+		if err == nil {
+			sourceMeshes[i], err = readMarkingSourceMeshes(doc, primitives, surface)
 		}
+		if err != nil {
+			if !surface {
+				return nil, fmt.Errorf("read marking %d: %w", i, err)
+			}
+			log.WithFields(log.Fields{
+				"source_table": opt.SourceTable,
+				"feature_id":   features[i].Fields["id"],
+			}).WithError(err).Warn("Skipping road marking surface with invalid triangle mesh")
+		}
+		meshCount += len(sourceMeshes[i])
 		if now := time.Now(); done+1 == len(selected) || now.Sub(lastProgress) >= 500*time.Millisecond {
 			log.Infof("Road marking mesh progress: build_type=%s features=%d/%d", opt.BuildType, done+1, len(selected))
 			lastProgress = now
@@ -347,4 +349,30 @@ func buildRoadMarkingGeohashSlices(ctx context.Context, input RoadModelInput, op
 	return writeRoadGeohashSlices(builder, features, sourceMeshes, RoadSurfaceGeohashOptions{
 		OutputDir: opt.OutputDir, Geohashes: opt.Geohashes, ModelsOnly: opt.ModelsOnly,
 	}, precision, len(builder.centerlines), glbName)
+}
+
+func readMarkingSourceMeshes(doc *gltf.Document, primitives []*gltf.Primitive, surface bool) ([]common.RoadSurfaceMesh, error) {
+	meshes := make([]common.RoadSurfaceMesh, 0, len(primitives))
+	for _, primitive := range primitives {
+		batch, _, ok, err := readPrimitiveIntoBatch(doc, primitive)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, fmt.Errorf("invalid marking primitive")
+		}
+		mesh := common.RoadSurfaceMesh{
+			Positions: batch.pos, Normals: batch.normals, UVs: batch.uv, Indices: batch.indices,
+		}
+		if surface {
+			if err := mesh.Validate(); err != nil {
+				return nil, err
+			}
+			if roadSliceMeshArea(mesh) <= 0 {
+				return nil, fmt.Errorf("marking mesh has no positive projected triangle area")
+			}
+		}
+		meshes = append(meshes, mesh)
+	}
+	return meshes, nil
 }

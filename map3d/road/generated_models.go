@@ -28,6 +28,9 @@ type RoadModelOptions struct {
 	// Select intersecting original features without clipping their geometry.
 	IntersectBound *[4]float64
 
+	// SourceTable identifies the database source in feature-level warnings.
+	SourceTable string
+
 	BuildType          BuildType
 	OutputDir          string
 	Precision          int
