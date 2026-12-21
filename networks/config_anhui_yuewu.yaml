@@ -154,6 +154,10 @@ Tilesets:
             concrete_wall:
               width: 0.30
               height: 1.00
+          # 模板原点位于波板背面与地面的交线，glTF -Z 朝立柱外侧。
+          wavePostTemplates:
+            wave_two: networks/models/road/two_waves_guardrail_post.glb
+            wave_three: networks/models/road/three_waves_guardrail_post.glb
           newJerseyTemplates:
             new_jersey: networks/models/road/new-jersey-6.glb
             new_jersey_with_rail: networks/models/road/new-jersey-21.glb

@@ -21,16 +21,9 @@ func (b *SurfaceBuilder) BuildGuardrailTemplate(feature LineFeature, lines []Loc
 	if err != nil {
 		return err
 	}
-	if b.guardrailTemplateDimensions == nil {
-		b.guardrailTemplateDimensions = make(map[int]GuardrailTemplateDimensions)
-	}
-	dimensions, ok := b.guardrailTemplateDimensions[mesh]
-	if !ok {
-		dimensions, err = guardrailTemplateMeshDimensions(b.doc, mesh)
-		if err != nil {
-			return fmt.Errorf("template %s: %w", feature.BarrierTemplatePath, err)
-		}
-		b.guardrailTemplateDimensions[mesh] = dimensions
+	dimensions, err := b.templateDimensions(mesh)
+	if err != nil {
+		return fmt.Errorf("template %s: %w", feature.BarrierTemplatePath, err)
 	}
 	var transforms []instancedTransform
 	for _, line := range lines {
@@ -43,9 +36,28 @@ func (b *SurfaceBuilder) BuildGuardrailTemplate(feature LineFeature, lines []Loc
 	if b.metadata != nil {
 		featureID = b.metadata.RegisterFeatureRows(feature.Features, feature.Fields)[0]
 	}
-	addInstancedMeshNode(b.doc, mesh, "barrier_"+featureFieldString(feature.Fields, "feature_type"), transforms, featureID)
-	b.doc.Nodes[len(b.doc.Nodes)-1].Extras = map[string]any{guardrailTemplateLengthKey: dimensions.Length}
+	b.addGuardrailTemplateNode(mesh, "barrier_"+featureFieldString(feature.Fields, "feature_type"), transforms, featureID, dimensions.Length)
 	return nil
+}
+
+func (b *SurfaceBuilder) templateDimensions(mesh int) (GuardrailTemplateDimensions, error) {
+	if dimensions, ok := b.guardrailTemplateDimensions[mesh]; ok {
+		return dimensions, nil
+	}
+	dimensions, err := guardrailTemplateMeshDimensions(b.doc, mesh)
+	if err != nil {
+		return GuardrailTemplateDimensions{}, err
+	}
+	if b.guardrailTemplateDimensions == nil {
+		b.guardrailTemplateDimensions = make(map[int]GuardrailTemplateDimensions)
+	}
+	b.guardrailTemplateDimensions[mesh] = dimensions
+	return dimensions, nil
+}
+
+func (b *SurfaceBuilder) addGuardrailTemplateNode(mesh int, name string, transforms []instancedTransform, featureID uint32, length float64) {
+	addInstancedMeshNode(b.doc, mesh, name, transforms, featureID)
+	b.doc.Nodes[len(b.doc.Nodes)-1].Extras = map[string]any{guardrailTemplateLengthKey: length}
 }
 
 func guardrailTemplateMeshDimensions(doc *gltf.Document, mesh int) (GuardrailTemplateDimensions, error) {

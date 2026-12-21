@@ -522,7 +522,7 @@ func barrierSubtypeOptions(source *config.GeneratedRoadConfig) road.RoadModelOpt
 	}
 	return road.RoadModelOptions{
 		WaveSubtype: source.WaveSubtype, WaveSubtypeField: source.WaveSubtypeField, WaveSubtypeMapping: source.WaveSubtypeMapping,
-		NewJerseyTemplates: source.NewJerseyTemplates, BarrierSweeps: profiles,
+		WavePostTemplates: source.WavePostTemplates, NewJerseyTemplates: source.NewJerseyTemplates, BarrierSweeps: profiles,
 	}
 }
 

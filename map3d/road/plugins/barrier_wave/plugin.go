@@ -40,6 +40,12 @@ func (p BarrierWavePlugin) BuildLine(runtime common.BuildRuntime, feature common
 			}
 			continue
 		}
+		if clipped[i].WavePostTemplatePath != "" {
+			if err := runtime.Meshes.BuildGuardrailWaveTemplates(clipped[i], lines); err != nil {
+				return nil, fmt.Errorf("build wave templates from clipped line %d: %w", i, err)
+			}
+			continue
+		}
 		var prs []*gltf.Primitive
 		switch barrierWaveFeatureType(clipped[i].Fields) {
 		case "", "wave_two":

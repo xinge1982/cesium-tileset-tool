@@ -101,6 +101,10 @@ func importInstancedModelMesh(dstDoc *gltf.Document, modelPath string) (int, err
 	if err != nil {
 		return -1, fmt.Errorf("open instanced model %s: %w", modelPath, err)
 	}
+	return importInstancedModelDocument(dstDoc, srcDoc, modelPath)
+}
+
+func importInstancedModelDocument(dstDoc, srcDoc *gltf.Document, modelPath string) (int, error) {
 	if len(srcDoc.Meshes) == 0 {
 		return -1, fmt.Errorf("instanced model has no meshes: %s", modelPath)
 	}

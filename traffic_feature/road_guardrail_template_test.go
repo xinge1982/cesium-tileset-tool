@@ -2,9 +2,12 @@ package traffic_feature
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -14,6 +17,7 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/mmcloughlin/geohash"
 	"github.com/qmuntal/gltf"
+	"github.com/qmuntal/gltf/modeler"
 	"github.com/twpayne/go-geom"
 	"github.com/twpayne/go-geom/encoding/geojson"
 	"gopkg.in/yaml.v3"
@@ -44,6 +48,9 @@ func TestGenerateAllGeoHashTileYuewuGuardrailTemplates(t *testing.T) {
 	}
 	for subtype, path := range source.Road.NewJerseyTemplates {
 		source.Road.NewJerseyTemplates[subtype] = filepath.Join("..", filepath.FromSlash(path))
+	}
+	for subtype, path := range source.Road.WavePostTemplates {
+		source.Road.WavePostTemplates[subtype] = filepath.Join("..", filepath.FromSlash(path))
 	}
 	for _, subtype := range []string{"wave_nose_end", "road_curb", "concrete_wall"} {
 		material := source.Road.MaterialOverrides[subtype]["rail"]
@@ -95,6 +102,14 @@ func TestGenerateAllGeoHashTileYuewuGuardrailTemplates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	type waveInstances struct {
+		boards, posts [][3]float32
+		featureIDs    map[uint32]bool
+	}
+	waves := map[string]*waveInstances{
+		"wave_two":   {featureIDs: make(map[uint32]bool)},
+		"wave_three": {featureIDs: make(map[uint32]bool)},
+	}
 	for _, hash := range []string{west, east} {
 		leaf, subDir := readRoadLeafForTest(t, dir, tileset.Root, "side_wall", hash, table.TilesetSplitLevel)
 		if len(leaf.Children) != 1 || leaf.Children[0].Content == nil {
@@ -120,6 +135,28 @@ func TestGenerateAllGeoHashTileYuewuGuardrailTemplates(t *testing.T) {
 		}
 		templates := make(map[string]int)
 		for _, node := range doc.Nodes {
+			for kind, instances := range waves {
+				switch node.Name {
+				case "barrier_" + kind + "_board":
+					positions, ids := guardrailInstancesForTest(t, doc, node)
+					instances.boards = append(instances.boards, positions...)
+					for _, id := range ids {
+						instances.featureIDs[id] = true
+					}
+				case "barrier_" + kind + "_post":
+					positions, ids := guardrailInstancesForTest(t, doc, node)
+					instances.posts = append(instances.posts, positions...)
+					for _, id := range ids {
+						instances.featureIDs[id] = true
+					}
+					wantMesh := filepath.Base(source.Road.WavePostTemplates[kind])
+					if mesh := doc.Meshes[*node.Mesh]; mesh.Name != wantMesh {
+						t.Fatalf("%s: post mesh %q, want %q", hash, mesh.Name, wantMesh)
+					}
+				case "guardrail-supports", "guardrail-three-wave-supports":
+					t.Fatalf("%s: unexpected procedural post node %s", hash, node.Name)
+				}
+			}
 			if !strings.HasPrefix(node.Name, "barrier_new_jersey") {
 				continue
 			}
@@ -135,7 +172,60 @@ func TestGenerateAllGeoHashTileYuewuGuardrailTemplates(t *testing.T) {
 			t.Fatalf("%s: transverse template should belong only to its midpoint cell: %v", hash, templates)
 		}
 	}
+	for kind, instances := range waves {
+		if len(instances.boards) != 6 || len(instances.posts) != 5 || len(instances.featureIDs) != 1 {
+			t.Fatalf("%s: got %d boards, %d posts and feature IDs %v", kind, len(instances.boards), len(instances.posts), instances.featureIDs)
+		}
+		sort.Slice(instances.boards, func(i, j int) bool { return instances.boards[i][0] < instances.boards[j][0] })
+		sort.Slice(instances.posts, func(i, j int) bool { return instances.posts[i][0] < instances.posts[j][0] })
+		baseHeight := .445
+		if kind == "wave_three" {
+			baseHeight = .444
+		}
+		for i, post := range instances.posts {
+			joint := instances.boards[i+1]
+			if math.Abs(float64(post[0]-joint[0])) > .001 || math.Abs(float64(post[2]-joint[2])) > .001 ||
+				math.Abs(float64(joint[1]-post[1])-baseHeight) > .001 {
+				t.Fatalf("%s: post %v does not line up with board joint %v", kind, post, joint)
+			}
+		}
+	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func guardrailInstancesForTest(t *testing.T, doc *gltf.Document, node *gltf.Node) ([][3]float32, []uint32) {
+	t.Helper()
+	if node.Mesh == nil || node.Extensions["EXT_instance_features"] == nil {
+		t.Fatalf("%s is missing its template mesh or feature metadata", node.Name)
+	}
+	gpu := node.Extensions["EXT_mesh_gpu_instancing"]
+	if gpu == nil {
+		t.Fatalf("%s is missing GPU instancing", node.Name)
+	}
+	raw, err := json.Marshal(gpu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var extension struct {
+		Attributes map[string]int `json:"attributes"`
+	}
+	if err := json.Unmarshal(raw, &extension); err != nil {
+		t.Fatal(err)
+	}
+	translation, hasTranslation := extension.Attributes["TRANSLATION"]
+	featureIDs, hasFeatureIDs := extension.Attributes["_FEATURE_ID_0"]
+	if !hasTranslation || !hasFeatureIDs {
+		t.Fatalf("%s is missing translation or feature ID accessors", node.Name)
+	}
+	positions, err := modeler.ReadPosition(doc, doc.Accessors[translation], nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := modeler.ReadIndices(doc, doc.Accessors[featureIDs], nil)
+	if err != nil || len(ids) != len(positions) {
+		t.Fatalf("%s: invalid instance feature IDs: %v, %v", node.Name, ids, err)
+	}
+	return positions, ids
 }
