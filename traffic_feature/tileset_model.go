@@ -691,7 +691,7 @@ func collectOutputFileStats(folder string) (outputFileStats, error) {
 		if walkErr != nil {
 			return walkErr
 		}
-		if entry.IsDir() || entry.Name() == tilesetGenerationReportFilename {
+		if entry.IsDir() || entry.Name() == tilesetGenerationReportFilename || entry.Name() == roadModelDirectoryMarker {
 			return nil
 		}
 		info, err := entry.Info()
@@ -710,7 +710,7 @@ func collectOutputFileStats(folder string) (outputFileStats, error) {
 				stats.TilesetJSONBytes = info.Size()
 			} else if relErr == nil && entry.Name() == externalTilesetFilename {
 				root, subpath, _ := strings.Cut(filepath.ToSlash(relativeName), "/")
-				if root == externalTilesetRootDir || (strings.HasPrefix(root, "source-") && strings.HasPrefix(subpath, externalTilesetRootDir+"/")) {
+				if root == externalTilesetRootDir || (strings.HasPrefix(subpath, externalTilesetRootDir+"/") && isRoadModelDirectory(folder, root)) {
 					stats.ExternalTilesetJSONFiles++
 					stats.ExternalTilesetJSONBytes += info.Size()
 				}

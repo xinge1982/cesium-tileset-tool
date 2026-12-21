@@ -96,7 +96,7 @@ func TestGenerateAllGeoHashTileYuewuGuardrailTemplates(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, hash := range []string{west, east} {
-		leaf, subDir := readRoadLeafForTest(t, dir, tileset.Root, "source-0", hash, table.TilesetSplitLevel)
+		leaf, subDir := readRoadLeafForTest(t, dir, tileset.Root, "side_wall", hash, table.TilesetSplitLevel)
 		if len(leaf.Children) != 1 || leaf.Children[0].Content == nil {
 			t.Fatalf("missing guardrail GLB in %s", hash)
 		}

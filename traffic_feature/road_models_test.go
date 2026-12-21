@@ -3,7 +3,6 @@ package traffic_feature
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -61,6 +60,38 @@ func TestRoadModelSourceClassification(t *testing.T) {
 	}
 }
 
+func TestRoadSourceOutputDirectoryNames(t *testing.T) {
+	source := config.TilesetSourceConfig{
+		Table: config.TableConfig{Name: "public.walls"},
+		Road:  &config.GeneratedRoadConfig{BuildType: "barrier_wave"},
+	}
+	table := GeoTable{GeoTableNames: []string{"walls"}, TilesetSources: map[string]config.TilesetSourceConfig{"walls": source}}
+	for _, tc := range []struct{ id, want string }{{"", "public.walls"}, {"侧护栏", "侧护栏"}, {"side_wall", "side_wall"}} {
+		source.ID = tc.id
+		table.TilesetSources["walls"] = source
+		sources, err := roadModelSources(table)
+		if err != nil || len(sources) != 1 || sources[0].ID != tc.want {
+			t.Fatalf("source %q expected directory %q, got %v (%v)", tc.id, tc.want, sources, err)
+		}
+	}
+	for _, id := range []string{"../wall", "nested/wall", `nested\wall`, "wall?lod", "tiles", "side-wall.", "CON.txt"} {
+		source.ID = id
+		table.TilesetSources["walls"] = source
+		if _, err := roadModelSources(table); err == nil {
+			t.Fatalf("accepted invalid source directory %q", id)
+		}
+	}
+	source.ID = "SIDE_WALL"
+	table.TilesetSources["walls"] = source
+	source.ID = "side_wall"
+	source.Table.Name = "rails"
+	table.GeoTableNames = append(table.GeoTableNames, "rails")
+	table.TilesetSources["rails"] = source
+	if _, err := roadModelSources(table); err == nil || !strings.Contains(err.Error(), "same output directory") {
+		t.Fatalf("expected a directory collision, got %v", err)
+	}
+}
+
 // Bind filters consistently and count crossing geometries in all intersected cells.
 func TestRoadFeatureAndPartitionQueries(t *testing.T) {
 	source := config.TilesetSourceConfig{Table: config.TableConfig{Schema: "public", Name: "hdpsidewall", PrimaryKey: "fid", GeometryField: "shape"}, Road: &config.GeneratedRoadConfig{BuildType: "barrier_wave", FilterField: "bxdl", FilterValues: []string{"5", "7"}}}
@@ -102,14 +133,14 @@ func TestRoadFeatureAndPartitionQueries(t *testing.T) {
 func TestPublishRoadModelDirectoriesRestoresPreviousBuild(t *testing.T) {
 	dir := t.TempDir()
 	stage := filepath.Join(dir, ".road-build-test")
-	previous := filepath.Join(dir, "source-0", "previous.glb")
-	conflict := filepath.Join(dir, "source-1")
-	for _, name := range []string{filepath.Dir(previous), filepath.Join(stage, "source-0"), filepath.Join(stage, "source-1")} {
+	previous := filepath.Join(dir, "dlm", "previous.glb")
+	conflict := filepath.Join(dir, "z-conflict")
+	for _, name := range []string{filepath.Dir(previous), filepath.Join(stage, "dlm"), filepath.Join(stage, "z-conflict")} {
 		if err := os.MkdirAll(name, 0755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, file := range []string{previous, conflict} {
+	for _, file := range []string{previous, conflict, filepath.Join(dir, "dlm", roadModelDirectoryMarker)} {
 		if err := os.WriteFile(file, []byte("keep"), 0644); err != nil {
 			t.Fatal(err)
 		}
@@ -135,8 +166,8 @@ func TestGenerateRoadSourcesForDatabaseLeaves(t *testing.T) {
 	surfaces := &geojson.FeatureCollection{Features: []*geojson.Feature{{Geometry: geom.NewPolygon(geom.XYZ).MustSetCoords([][]geom.Coord{{{x - .0001, y - .00001, 10}, {x + .0001, y - .00001, 10}, {x + .0001, y + .00001, 10}, {x - .0001, y + .00001, 10}, {x - .0001, y - .00001, 10}}}), Properties: map[string]any{"id": "surface-1", "hroad_id": json.Number("9007199254740993")}}}}
 	walls := &geojson.FeatureCollection{Features: []*geojson.Feature{{Geometry: geom.NewLineString(geom.XYZ).MustSetCoords([]geom.Coord{{x - .00015, y, 10}, {x + .00015, y, 10}}), Properties: map[string]any{"id": "rail-1", "direction": json.Number("2"), "bxdl": 5}}}}
 	sources := map[string]config.TilesetSourceConfig{
-		"surface": {ID: "surface", Table: config.TableConfig{Name: "surface"}, Road: &config.GeneratedRoadConfig{BuildType: "road_surface", Precision: 4, BatchSize: 2, CenterlineTable: &config.TableConfig{Name: "centers", PrimaryKey: "hroad_id"}}},
-		"walls":   {ID: "walls", Table: config.TableConfig{Name: "walls"}, Road: &config.GeneratedRoadConfig{BuildType: "barrier_wave", Precision: 4, WaveSubtype: "wave_two"}},
+		"surface": {ID: "dlm", Table: config.TableConfig{Name: "surface"}, Road: &config.GeneratedRoadConfig{BuildType: "road_surface", Precision: 4, BatchSize: 2, CenterlineTable: &config.TableConfig{Name: "centers", PrimaryKey: "hroad_id"}}},
+		"walls":   {ID: "side_wall", Table: config.TableConfig{Name: "walls"}, Road: &config.GeneratedRoadConfig{BuildType: "barrier_wave", Precision: 4, WaveSubtype: "wave_two"}},
 	}
 	table := GeoTable{GeoTableNames: []string{"surface", "walls"}, TilesetSources: sources}
 	reads := map[string]int{}
@@ -162,6 +193,8 @@ func TestGenerateRoadSourcesForDatabaseLeaves(t *testing.T) {
 		"road-models/run-old/source-0/tiles/wtw111/surface.glb",
 		"source-0/tiles/wtw111/surface.glb",
 		"source-5/tiles/wtw111/barrier.glb",
+		"retired-wall/tiles/wtw111/barrier.glb",
+		"retired-wall/" + roadModelDirectoryMarker,
 	}
 	unrelated := "source-assets/keep.glb"
 	for _, name := range append(staleModels, unrelated) {
@@ -221,7 +254,7 @@ func TestGenerateRoadSourcesForDatabaseLeaves(t *testing.T) {
 			if child.Content == nil || !strings.HasSuffix(child.Content.Uri, ".glb") || child.Transform == nil {
 				t.Fatal("not a direct model leaf", child)
 			}
-			if uri := child.Content.Uri; uri != "source-0/"+geohashOutputPath("tiles", node.Geohash, "surface.glb") && uri != "source-1/"+geohashOutputPath("tiles", node.Geohash, "barrier.glb") {
+			if uri := child.Content.Uri; uri != "dlm/"+geohashOutputPath("tiles", node.Geohash, "surface.glb") && uri != "side_wall/"+geohashOutputPath("tiles", node.Geohash, "barrier.glb") {
 				t.Fatalf("unexpected road model URI %q", uri)
 			}
 			doc, err := gltf.Open(filepath.Join(dir, filepath.FromSlash(child.Content.Uri)))
@@ -265,12 +298,14 @@ func TestGenerateRoadSourcesForDatabaseLeaves(t *testing.T) {
 	layout := &roadExternalLayout{
 		tileset: newCompiledTileset("road-test", timestamp), timestamp: timestamp, splitLevel: defaultTilesetSplitLevel,
 	}
+	// Reordering the config must not change either published path.
+	table.GeoTableNames = []string{"walls", "surface"}
 	if _, _, err := generateRoadSourceModels(context.Background(), table, leaves, dir, "120,30,122,32", layout, load); err != nil {
 		t.Fatal(err)
 	}
 	mainRoot := newGeohashRoot(layout.children, 1)
 	for i, model := range []string{"surface.glb", "barrier.glb"} {
-		sourceDir := fmt.Sprintf("source-%d", i)
+		sourceDir := []string{"dlm", "side_wall"}[i]
 		for _, leaf := range leaves {
 			node, subDir := readRoadLeafForTest(t, dir, mainRoot, sourceDir, leaf.Geohash, layout.splitLevel)
 			filename := filepath.Join(subDir, filepath.FromSlash(node.Children[0].Content.Uri))
