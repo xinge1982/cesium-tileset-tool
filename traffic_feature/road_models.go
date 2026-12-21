@@ -7,13 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"cesium-tileset-tool/config"
 	"cesium-tileset-tool/map3d/road"
@@ -77,6 +77,7 @@ func ResolveModelSource(source config.TilesetSourceConfig) (string, error) {
 // Select sources with road geometry settings for the road-only partition pipeline.
 func roadModelSources(table GeoTable) ([]config.TilesetSourceConfig, error) {
 	sources := []config.TilesetSourceConfig{}
+	directories := make(map[string]string)
 	for _, name := range table.GeoTableNames {
 		source := table.TilesetSources[name]
 		if _, err := ResolveModelSource(source); err != nil {
@@ -88,12 +89,54 @@ func roadModelSources(table GeoTable) ([]config.TilesetSourceConfig, error) {
 		if source.Table.Name == "" {
 			return nil, fmt.Errorf("generated road source %s has no table", source.ID)
 		}
+		// Older configs can omit id, so retain a stable table-based directory.
+		if source.ID == "" {
+			source.ID = source.Table.Name
+		}
+		key := strings.ToLower(source.ID)
+		if !validRoadSourceDirectory(key) {
+			return nil, fmt.Errorf("road source %q requires a valid output directory name", source.ID)
+		}
+		if previous, exists := directories[key]; exists {
+			return nil, fmt.Errorf("road sources %q and %q use the same output directory %q", previous, name, source.ID)
+		}
+		directories[key] = name
 		sources = append(sources, source)
 	}
 	if len(sources) > 0 && len(sources) != len(table.GeoTableNames) {
 		return nil, fmt.Errorf("tileset %q requires separate configurations for sources with and without road generation settings", table.PartitionTableName)
 	}
 	return sources, nil
+}
+
+func validRoadSourceDirectory(name string) bool {
+	switch name {
+	case "", "road-models", "tileset.json", tileModelRootDir, externalTilesetRootDir,
+		tilesetGenerationReportFilename, tilesetRefinementReportFilename:
+		return false
+	}
+	if strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".") {
+		return false
+	}
+	for _, c := range name {
+		if !unicode.IsLetter(c) && !unicode.IsNumber(c) && c != '-' && c != '_' && c != '.' {
+			return false
+		}
+	}
+	// Reject Windows device names, including when followed by an extension.
+	base, _, _ := strings.Cut(name, ".")
+	switch base {
+	case "con", "prn", "aux", "nul":
+		return false
+	}
+	if strings.HasPrefix(base, "com") || strings.HasPrefix(base, "lpt") {
+		for _, digit := range "123456789¹²³" {
+			if base[3:] == string(digit) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // Report source geometry generated directly into the database leaf hierarchy.
@@ -253,7 +296,7 @@ func generateRoadSourceModels(ctx context.Context, table GeoTable, leaves []*Geo
 		materials, overrides := roadMaterialOptionsFromConfig(options)
 		buildStarted := time.Now()
 		sourceLog.Infof("Building road models: target_tiles=%d", len(hashes))
-		sourceDir := fmt.Sprintf("source-%d", i)
+		sourceDir := source.ID
 		sourceOutput := filepath.Join(stagingDir, sourceDir)
 		buildOptions := barrierSubtypeOptions(options)
 		buildOptions.BuildType, buildOptions.OutputDir = road.BuildType(options.BuildType), sourceOutput
@@ -293,7 +336,8 @@ func generateRoadSourceModels(ctx context.Context, table GeoTable, leaves []*Geo
 				chain := buildGeneratedRoadLODChain(relative, built.Box, built.Transform, levels, built.Geohash, i)
 				sourceLeaves[built.Geohash] = &TileNode{Geohash: leaf.Geohash, Level: leaf.Level, Refine: "ADD", Children: []*TileNode{chain}}
 			} else {
-				chain := buildGeneratedRoadLODChain(path.Join(sourceDir, relative), built.Box, built.Transform, levels, built.Geohash, i)
+				chain := buildGeneratedRoadLODChain(relative, built.Box, built.Transform, levels, built.Geohash, i)
+				rebaseTileContentURIs(chain, sourceDir)
 				node.Children = append(node.Children, chain)
 			}
 		}
@@ -337,6 +381,22 @@ func roadMarkingOptionsFromConfig(marking config.GeneratedRoadMarkingConfig) roa
 	}
 }
 
+const roadModelDirectoryMarker = ".road-model-source"
+
+func isRoadModelDirectory(outputDir, name string) bool {
+	if name == "road-models" {
+		return true
+	}
+	if suffix, ok := strings.CutPrefix(name, "source-"); ok {
+		index, err := strconv.Atoi(suffix)
+		if err == nil && index >= 0 && strconv.Itoa(index) == suffix {
+			return true
+		}
+	}
+	marker, err := os.Lstat(filepath.Join(outputDir, name, roadModelDirectoryMarker))
+	return err == nil && marker.Mode().IsRegular()
+}
+
 // Remove the last build's directories from the published path before installing
 // the new ones. Keep them available to restore if a directory move fails.
 func publishRoadModelDirectories(outputDir, stagingDir string) (resultErr error) {
@@ -347,6 +407,12 @@ func publishRoadModelDirectories(outputDir, stagingDir string) (resultErr error)
 	newEntries, err := os.ReadDir(stagingDir)
 	if err != nil {
 		return err
+	}
+	// Mark generated folders so later builds can retire renamed or removed sources.
+	for _, entry := range newEntries {
+		if err := os.WriteFile(filepath.Join(stagingDir, entry.Name(), roadModelDirectoryMarker), nil, 0644); err != nil {
+			return fmt.Errorf("mark road model directory %s: %w", entry.Name(), err)
+		}
 	}
 	backupDir, err := os.MkdirTemp(outputDir, ".road-backup-")
 	if err != nil {
@@ -373,9 +439,7 @@ func publishRoadModelDirectories(outputDir, stagingDir string) (resultErr error)
 	}()
 	for _, entry := range oldEntries {
 		name := entry.Name()
-		suffix, sourceDir := strings.CutPrefix(name, "source-")
-		index, parseErr := strconv.Atoi(suffix)
-		if !entry.IsDir() || (name != "road-models" && !(sourceDir && parseErr == nil && index >= 0 && strconv.Itoa(index) == suffix)) {
+		if !entry.IsDir() || !isRoadModelDirectory(outputDir, name) {
 			continue
 		}
 		if err := os.Rename(filepath.Join(outputDir, name), filepath.Join(backupDir, name)); err != nil {
@@ -385,7 +449,14 @@ func publishRoadModelDirectories(outputDir, stagingDir string) (resultErr error)
 	}
 	for _, entry := range newEntries {
 		name := entry.Name()
-		if err := os.Rename(filepath.Join(stagingDir, name), filepath.Join(outputDir, name)); err != nil {
+		dest := filepath.Join(outputDir, name)
+		if _, err := os.Lstat(dest); !errors.Is(err, os.ErrNotExist) {
+			if err != nil {
+				return fmt.Errorf("check road model destination %s: %w", name, err)
+			}
+			return fmt.Errorf("publish road model directory %s: destination already exists", name)
+		}
+		if err := os.Rename(filepath.Join(stagingDir, name), dest); err != nil {
 			return fmt.Errorf("publish road model directory %s: %w", name, err)
 		}
 		published = append(published, name)

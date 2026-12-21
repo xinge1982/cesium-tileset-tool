@@ -220,12 +220,12 @@ func TestGenerateAllGeoHashTileRoadMarking(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, hash := range []string{coarse, neighbor} {
-		leaf, subDir := readRoadLeafForTest(t, dir, tileset.Root, "source-0", hash, table.TilesetSplitLevel)
+		leaf, subDir := readRoadLeafForTest(t, dir, tileset.Root, "markings", hash, table.TilesetSplitLevel)
 		if len(leaf.Children) != 1 || leaf.Children[0].Content == nil {
 			t.Fatalf("missing marking tile %s: %+v", hash, leaf)
 		}
 		filename := filepath.Join(subDir, filepath.FromSlash(leaf.Children[0].Content.Uri))
-		expected := filepath.Join(dir, "source-0", "tiles", hash[:2], hash[:4], hash, "marking.glb")
+		expected := filepath.Join(dir, "markings", "tiles", hash[:2], hash[:4], hash, "marking.glb")
 		if filename != expected {
 			t.Fatalf("marking GLB path = %s, want %s", filename, expected)
 		}
@@ -324,12 +324,12 @@ road:
 		t.Fatal(err)
 	}
 	for _, hash := range []string{west, east} {
-		leaf, subDir := readRoadLeafForTest(t, dir, tileset.Root, "source-0", hash, table.TilesetSplitLevel)
+		leaf, subDir := readRoadLeafForTest(t, dir, tileset.Root, "mark-surfaces", hash, table.TilesetSplitLevel)
 		if len(leaf.Children) != 1 || leaf.Children[0].Content == nil {
 			t.Fatalf("missing marking surface tile %s: %+v", hash, leaf)
 		}
 		filename := filepath.Join(subDir, filepath.FromSlash(leaf.Children[0].Content.Uri))
-		expected := filepath.Join(dir, "source-0", filepath.FromSlash(geohashOutputPath("tiles", hash, "mark-surface.glb")))
+		expected := filepath.Join(dir, "mark-surfaces", filepath.FromSlash(geohashOutputPath("tiles", hash, "mark-surface.glb")))
 		if filename != expected {
 			t.Fatalf("marking surface GLB path = %s, want %s", filename, expected)
 		}
@@ -457,7 +457,7 @@ func testGenerateAllRoadLODExport(t *testing.T, lod config.TilesetLODConfig) {
 	uniqueModels := map[string]bool{}
 	for _, hash := range []string{coarse, fine} {
 		groups[hash[:table.TilesetSplitLevel]] = true
-		node, subDir := readRoadLeafForTest(t, dir, tileset.Root, "source-0", hash, table.TilesetSplitLevel)
+		node, subDir := readRoadLeafForTest(t, dir, tileset.Root, "surface", hash, table.TilesetSplitLevel)
 		if node.Level != len(hash) || len(node.Children) != 1 || node.Children[0].Content == nil {
 			t.Fatal("lost database leaf", hash, node)
 		}
@@ -467,7 +467,7 @@ func testGenerateAllRoadLODExport(t *testing.T, lod config.TilesetLODConfig) {
 		content := node.Children[0]
 		firstURI := content.Content.Uri
 		filename := filepath.Join(subDir, filepath.FromSlash(firstURI))
-		expected := filepath.Join(dir, "source-0", filepath.FromSlash(geohashOutputPath("tiles", hash, "surface.glb")))
+		expected := filepath.Join(dir, "surface", filepath.FromSlash(geohashOutputPath("tiles", hash, "surface.glb")))
 		if filename != expected {
 			t.Fatalf("surface GLB path = %s, want %s", filename, expected)
 		}
