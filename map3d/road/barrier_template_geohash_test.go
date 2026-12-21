@@ -111,7 +111,7 @@ func TestBarrierTemplateGeohashSlices(t *testing.T) {
 	}
 	var boardRearZ [2]float32
 	for i, spec := range specs {
-		board, err := gltf.Open(filepath.Join("test", "models", spec.board))
+		board, err := gltf.Open(filepath.Join("common", "models", spec.board))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -173,7 +173,11 @@ func TestBarrierTemplateGeohashSlices(t *testing.T) {
 			hasContent = true
 			model := models[modelIndex]
 			isPost := modelIndex >= len(specs)
-			doc := buildTemplateRailDocumentForTest(t, filepath.Join("test", "models", model), instances, features)
+			modelPath := filepath.Join("common", "models", model)
+			if isPost {
+				modelPath = filepath.Join("..", "..", "networks", "models", "road", model)
+			}
+			doc := buildTemplateRailDocumentForTest(t, modelPath, instances, features)
 			relative := "tiles/" + cell.hash + "/" + model
 			filename := filepath.Join(out, filepath.FromSlash(relative))
 			if err := os.MkdirAll(filepath.Dir(filename), 0755); err != nil {

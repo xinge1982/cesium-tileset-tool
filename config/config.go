@@ -132,12 +132,14 @@ type GeneratedRoadConfig struct {
 	WaveSubtype        string                                            `yaml:"waveSubtype" json:"waveSubtype"`
 	WaveSubtypeField   string                                            `yaml:"waveSubtypeField" json:"waveSubtypeField"`
 	WaveSubtypeMapping map[string]string                                 `yaml:"waveSubtypeMapping" json:"waveSubtypeMapping"`
-	NewJerseyTemplates map[string]string                                 `yaml:"newJerseyTemplates,omitempty" json:"newJerseyTemplates,omitempty"`
-	BarrierSweeps      map[string]GeneratedBarrierSweepConfig            `yaml:"barrierSweeps,omitempty" json:"barrierSweeps,omitempty"`
-	FilterField        string                                            `yaml:"filterField" json:"filterField"`
-	FilterValues       []string                                          `yaml:"filterValues" json:"filterValues"`
-	Posts              GeneratedRoadPostConfig                           `yaml:"posts" json:"posts"`
-	Marking            GeneratedRoadMarkingConfig                        `yaml:"marking,omitempty" json:"marking,omitempty"`
+	// WavePostTemplates opts wave_two and wave_three into the paired board and post templates.
+	WavePostTemplates  map[string]string                      `yaml:"wavePostTemplates,omitempty" json:"wavePostTemplates,omitempty"`
+	NewJerseyTemplates map[string]string                      `yaml:"newJerseyTemplates,omitempty" json:"newJerseyTemplates,omitempty"`
+	BarrierSweeps      map[string]GeneratedBarrierSweepConfig `yaml:"barrierSweeps,omitempty" json:"barrierSweeps,omitempty"`
+	FilterField        string                                 `yaml:"filterField" json:"filterField"`
+	FilterValues       []string                               `yaml:"filterValues" json:"filterValues"`
+	Posts              GeneratedRoadPostConfig                `yaml:"posts" json:"posts"`
+	Marking            GeneratedRoadMarkingConfig             `yaml:"marking,omitempty" json:"marking,omitempty"`
 }
 
 // Specify the fixed swept section dimensions in metres.
