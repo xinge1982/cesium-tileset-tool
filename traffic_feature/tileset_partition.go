@@ -406,7 +406,7 @@ func RefineUntilStable(db *gorm.DB, boundStr string, outputDirectory string) (re
 		if len(table.GeoTableNames) == 0 {
 			continue
 		}
-		if err := ensureRoadSourceGeographyIndexes(db, sources); err != nil {
+		if err := ensureRoadBuildIndexes(db, table, sources); err != nil {
 			return err
 		}
 		tableStartedAt := time.Now()
@@ -473,7 +473,7 @@ func RefinePartitions(db *gorm.DB, table GeoTable, level int16, workerCount int,
 	if err != nil {
 		return err
 	}
-	if err := ensureRoadSourceGeographyIndexes(db, sources); err != nil {
+	if err := ensureRoadBuildIndexes(db, table, sources); err != nil {
 		return err
 	}
 	_, err = refinePartitionsWithStats(db, table, level, workerCount, bound)

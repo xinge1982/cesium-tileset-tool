@@ -5,6 +5,7 @@ import (
 	"cesium-tileset-tool/cesium"
 	"cesium-tileset-tool/common"
 	"cesium-tileset-tool/config"
+	"cesium-tileset-tool/map3d/road"
 	"cesium-tileset-tool/mapmodel"
 	"cesium-tileset-tool/minioconn"
 	"cesium-tileset-tool/pg"
@@ -158,29 +159,31 @@ type outputFileStats struct {
 }
 
 type tilesetGenerationReport struct {
-	GeneratedRoads         []GeneratedRoadOutput `json:"generatedRoads,omitempty"`
-	Version                int                   `json:"version"`
-	Status                 string                `json:"status"`
-	Error                  string                `json:"error,omitempty"`
-	Warnings               []string              `json:"warnings"`
-	ConfigName             string                `json:"configName"`
-	PartitionTable         string                `json:"partitionTable"`
-	Bound                  string                `json:"bound"`
-	OutputDirectory        string                `json:"outputDirectory"`
-	TilesetPath            string                `json:"tilesetPath"`
-	StartedAt              string                `json:"startedAt"`
-	CompletedAt            string                `json:"completedAt"`
-	DurationMilliseconds   int64                 `json:"durationMilliseconds"`
-	StageMilliseconds      map[string]int64      `json:"stageMilliseconds"`
-	LeafTilesFound         int                   `json:"leafTilesFound"`
-	LeafTilesWithData      int                   `json:"leafTilesWithData"`
-	LeafTilesWithoutData   int                   `json:"leafTilesWithoutData"`
-	LeafTilesGenerated     int                   `json:"leafTilesGenerated"`
-	LeafTilesWithoutOutput int                   `json:"leafTilesWithoutOutput"`
-	TilesetSplitLevel      int                   `json:"tilesetSplitLevel"`
-	ExternalTilesets       int                   `json:"externalTilesets"`
-	LOD                    []lodGenerationStats  `json:"lod"`
-	Files                  outputFileStats       `json:"files"`
+	SkippedRoadMarkSurfaceCount int                           `json:"skippedRoadMarkSurfaceCount"`
+	SkippedRoadMarkSurfaces     []road.SkippedRoadMarkSurface `json:"skippedRoadMarkSurfaces"`
+	GeneratedRoads              []GeneratedRoadOutput         `json:"generatedRoads,omitempty"`
+	Version                     int                           `json:"version"`
+	Status                      string                        `json:"status"`
+	Error                       string                        `json:"error,omitempty"`
+	Warnings                    []string                      `json:"warnings"`
+	ConfigName                  string                        `json:"configName"`
+	PartitionTable              string                        `json:"partitionTable"`
+	Bound                       string                        `json:"bound"`
+	OutputDirectory             string                        `json:"outputDirectory"`
+	TilesetPath                 string                        `json:"tilesetPath"`
+	StartedAt                   string                        `json:"startedAt"`
+	CompletedAt                 string                        `json:"completedAt"`
+	DurationMilliseconds        int64                         `json:"durationMilliseconds"`
+	StageMilliseconds           map[string]int64              `json:"stageMilliseconds"`
+	LeafTilesFound              int                           `json:"leafTilesFound"`
+	LeafTilesWithData           int                           `json:"leafTilesWithData"`
+	LeafTilesWithoutData        int                           `json:"leafTilesWithoutData"`
+	LeafTilesGenerated          int                           `json:"leafTilesGenerated"`
+	LeafTilesWithoutOutput      int                           `json:"leafTilesWithoutOutput"`
+	TilesetSplitLevel           int                           `json:"tilesetSplitLevel"`
+	ExternalTilesets            int                           `json:"externalTilesets"`
+	LOD                         []lodGenerationStats          `json:"lod"`
+	Files                       outputFileStats               `json:"files"`
 }
 
 type tileGenerationStats struct {
@@ -642,16 +645,17 @@ func newTilesetGenerationReport(configName, partitionTable, tilesetsFolder, boun
 		absOutput = tilesetsFolder
 	}
 	return &tilesetGenerationReport{
-		Version:           1,
-		Status:            "running",
-		Warnings:          make([]string, 0),
-		ConfigName:        configName,
-		PartitionTable:    partitionTable,
-		Bound:             bound,
-		OutputDirectory:   absOutput,
-		TilesetPath:       filepath.Join(absOutput, "tileset.json"),
-		StartedAt:         started.Format(time.RFC3339Nano),
-		StageMilliseconds: make(map[string]int64),
+		Version:                 1,
+		Status:                  "running",
+		Warnings:                make([]string, 0),
+		SkippedRoadMarkSurfaces: make([]road.SkippedRoadMarkSurface, 0),
+		ConfigName:              configName,
+		PartitionTable:          partitionTable,
+		Bound:                   bound,
+		OutputDirectory:         absOutput,
+		TilesetPath:             filepath.Join(absOutput, "tileset.json"),
+		StartedAt:               started.Format(time.RFC3339Nano),
+		StageMilliseconds:       make(map[string]int64),
 	}
 }
 
@@ -976,7 +980,13 @@ func generateAllGeoHashTile(db *gorm.DB, configName, partitionTable, tilesetsFol
 	var errG error
 	var roadLayout *roadExternalLayout
 	if len(roadSources) > 0 {
-		roadLayout = &roadExternalLayout{tileset: tileset, splitLevel: splitLevel, timestamp: timestamp}
+		roadLayout = &roadExternalLayout{
+			tileset: tileset, splitLevel: splitLevel, timestamp: timestamp,
+			onSkippedRoadMarkSurface: func(skipped road.SkippedRoadMarkSurface) {
+				report.SkippedRoadMarkSurfaces = append(report.SkippedRoadMarkSurfaces, skipped)
+				report.SkippedRoadMarkSurfaceCount = len(report.SkippedRoadMarkSurfaces)
+			},
+		}
 		tilesByGeohash, report.GeneratedRoads, errG = generateRoadSourceModelsFromDB(context.Background(), db, geoTable, leafTiles, tilesetsFolder, boundStr, roadLayout)
 		// All levels reference the same generated files; count disk output only once.
 		for _, output := range report.GeneratedRoads {

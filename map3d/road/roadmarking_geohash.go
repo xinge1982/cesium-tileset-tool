@@ -332,10 +332,16 @@ func buildRoadMarkingGeohashSlices(ctx context.Context, input RoadModelInput, op
 			if !surface {
 				return nil, fmt.Errorf("read marking %d: %w", i, err)
 			}
+			skipped := SkippedRoadMarkSurface{
+				SourceTable: opt.SourceTable, FeatureID: fmt.Sprint(features[i].Fields["id"]), Reason: err.Error(),
+			}
 			log.WithFields(log.Fields{
-				"source_table": opt.SourceTable,
-				"feature_id":   features[i].Fields["id"],
+				"source_table": skipped.SourceTable,
+				"feature_id":   skipped.FeatureID,
 			}).WithError(err).Warn("Skipping road marking surface with invalid triangle mesh")
+			if opt.OnSkippedRoadMarkSurface != nil {
+				opt.OnSkippedRoadMarkSurface(skipped)
+			}
 		}
 		meshCount += len(sourceMeshes[i])
 		if now := time.Now(); done+1 == len(selected) || now.Sub(lastProgress) >= 500*time.Millisecond {
