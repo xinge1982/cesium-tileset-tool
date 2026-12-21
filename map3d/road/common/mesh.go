@@ -3,6 +3,7 @@ package common
 import (
 	"cesium-tileset-tool/map3d/mgltf"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -1817,6 +1818,9 @@ func (b *SurfaceBuilder) BuildRoadGreenbelt(feature SurfaceFeature, rings []Loca
 	return out, nil
 }
 
+// ErrInvalidRoadMarkSurfaceMesh identifies feature-local triangulation failures.
+var ErrInvalidRoadMarkSurfaceMesh = errors.New("invalid road mark surface triangulation")
+
 // 构建面状道路标记，例如箭头、文字底面或其他路面符号。
 // 首先将多边形三角化，然后尝试投影到关联道路表面并略微抬高，避免 Z-Fighting，最后生成带 UV 和元数据的 Primitive。
 func (b *SurfaceBuilder) BuildRoadMarkSurface(feature SurfaceFeature, rings []LocalRings) ([]*gltf.Primitive, error) {
@@ -1848,7 +1852,10 @@ func (b *SurfaceBuilder) BuildRoadMarkSurface(feature SurfaceFeature, rings []Lo
 	for _, ring := range rings {
 		pos, indices, err := triangulatePlanarPolygonSurfaceRing(ring)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %v", ErrInvalidRoadMarkSurfaceMesh, err)
+		}
+		if len(indices) < 3 {
+			return nil, fmt.Errorf("%w: no triangles", ErrInvalidRoadMarkSurfaceMesh)
 		}
 		if b.projector != nil {
 			projected, ok := b.projector.ProjectPoints(roadID, pos)

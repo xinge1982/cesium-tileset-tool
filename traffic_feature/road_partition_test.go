@@ -16,6 +16,7 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/mmcloughlin/geohash"
 	"github.com/qmuntal/gltf"
+	log "github.com/sirupsen/logrus"
 	"github.com/twpayne/go-geom"
 	"github.com/twpayne/go-geom/encoding/geojson"
 	"gopkg.in/yaml.v3"
@@ -255,6 +256,15 @@ func TestGenerateAllGeoHashTileRoadMarking(t *testing.T) {
 }
 
 func TestGenerateAllGeoHashTileRoadMarkSurface(t *testing.T) {
+	testGenerateAllGeoHashTileRoadMarkSurface(t, false)
+}
+
+func TestGenerateAllGeoHashTileRoadMarkSurfaceSkipsInvalidMesh(t *testing.T) {
+	testGenerateAllGeoHashTileRoadMarkSurface(t, true)
+}
+
+func testGenerateAllGeoHashTileRoadMarkSurface(t *testing.T, includeInvalid bool) {
+	t.Helper()
 	db, mock := roadMockDB(t)
 	var source config.TilesetSourceConfig
 	if err := yaml.Unmarshal([]byte(`
@@ -310,17 +320,54 @@ road:
 		t.Fatal(err)
 	}
 
+	const badID = int64(9007199254740993)
+	const goodID = int64(9007199254740995)
+	rows := sqlmock.NewRows([]string{"geometry", "properties", "cursor_key"})
+	if includeInvalid {
+		// The valid first polygon must also be discarded when the second part
+		// cannot produce a triangle.
+		a, b := geom.Coord{x, y, 1}, geom.Coord{x + .00001, y, 1}
+		bad := geom.NewMultiPolygon(geom.XYZ).MustSetCoords([][][]geom.Coord{
+			rectangle(.000025, 1), {{a, b, a, b, a}},
+		})
+		badJSON, err := geojson.Marshal(bad)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows.AddRow(string(badJSON), `{"gid":9007199254740993,"paint":"#FF0000","road_ref":42}`, badID)
+	}
+	rows.AddRow(string(markJSON), `{"gid":9007199254740995,"paint":"#FFFF00","road_ref":42}`, goodID)
 	mock.ExpectQuery(`SELECT parent.geohash, parent.level, parent.total_count`).
 		WillReturnRows(sqlmock.NewRows([]string{"geohash", "level", "total_count"}).AddRow(west, 6, 1).AddRow(east, 6, 1))
-	mock.ExpectQuery(`SELECT ST_AsGeoJSON.*FROM "public"."road_mark_surface".*ORDER BY t."gid"`).
-		WillReturnRows(sqlmock.NewRows([]string{"geometry", "properties", "cursor_key"}).
-			AddRow(string(markJSON), `{"gid":9007199254740993,"paint":"#FFFF00","road_ref":42}`, int64(9007199254740993)))
+	mock.ExpectQuery(`SELECT ST_AsGeoJSON.*FROM "public"."road_mark_surface".*ORDER BY t."gid"`).WillReturnRows(rows)
 	mock.ExpectQuery(`SELECT ST_AsGeoJSON.*FROM "public"."road_faces"`).
 		WillReturnRows(sqlmock.NewRows([]string{"geometry", "properties", "cursor_key"}).AddRow(string(surfaceJSON), `{"id":2,"road_id":42}`, 2))
 
+	var logs bytes.Buffer
+	if includeInvalid {
+		logger := log.StandardLogger()
+		previousOutput := logger.Out
+		logger.SetOutput(&logs)
+		t.Cleanup(func() { logger.SetOutput(previousOutput) })
+	}
 	dir := t.TempDir()
 	tileset, err := generateAllGeoHashTile(db, "road-test", table.PartitionTableName, dir, "120,30,122,32")
 	if err != nil {
+		t.Fatal(err)
+	}
+	if includeInvalid {
+		logged := false
+		for _, line := range strings.Split(logs.String(), "\n") {
+			if strings.Contains(line, "Skipping road marking surface with invalid triangle mesh") &&
+				strings.Contains(line, "public.road_mark_surface") && strings.Contains(line, "9007199254740993") {
+				logged = true
+			}
+		}
+		if !logged {
+			t.Fatalf("missing warning with database source and exact primary key: %s", logs.String())
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "tileset.json")); err != nil {
 		t.Fatal(err)
 	}
 	for _, hash := range []string{west, east} {
@@ -334,8 +381,11 @@ road:
 			t.Fatalf("marking surface GLB path = %s, want %s", filename, expected)
 		}
 		raw, err := os.ReadFile(filename)
-		if err != nil || !bytes.Contains(raw, []byte("9007199254740993")) || !bytes.Contains(raw, []byte(tableName)) {
+		if err != nil || !bytes.Contains(raw, []byte("9007199254740995")) || !bytes.Contains(raw, []byte(tableName)) {
 			t.Fatalf("missing marking surface metadata in %s: %v", filename, err)
+		}
+		if bytes.Contains(raw, []byte("9007199254740993")) {
+			t.Fatalf("skipped source geometry leaked into %s", filename)
 		}
 		doc, err := gltf.Open(filename)
 		if err != nil {

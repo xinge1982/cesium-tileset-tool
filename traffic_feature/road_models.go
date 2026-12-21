@@ -299,6 +299,10 @@ func generateRoadSourceModels(ctx context.Context, table GeoTable, leaves []*Geo
 		sourceDir := source.ID
 		sourceOutput := filepath.Join(stagingDir, sourceDir)
 		buildOptions := barrierSubtypeOptions(options)
+		buildOptions.SourceTable = source.Table.Name
+		if source.Table.Schema != "" {
+			buildOptions.SourceTable = source.Table.Schema + "." + source.Table.Name
+		}
 		buildOptions.BuildType, buildOptions.OutputDir = road.BuildType(options.BuildType), sourceOutput
 		buildOptions.Geohashes, buildOptions.ModelsOnly, buildOptions.IntersectBound = hashes, true, &bounds
 		buildOptions.TexturePath, buildOptions.Materials, buildOptions.MaterialOverrides = options.TexturePath, materials, overrides
