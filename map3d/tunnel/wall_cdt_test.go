@@ -125,6 +125,36 @@ func TestWallQuadOneCollapsedEdge(t *testing.T) {
 	}
 }
 
+func TestWallReusesQuantizedStation(t *testing.T) {
+	// The middle pair reproduces the float32 coordinates of tunnel 3, segment 7115.
+	ring := [][3]float32{
+		{1415, -0.6, 993},
+		{1415.636474609375, -0.5293880105018616, 993.507568359375},
+		{1415.636474609375, -0.5293872356414795, 993.507568359375},
+		{1416, -0.4, 994},
+		{1416, 6.5, 994},
+		{1415.637939453125, 6.404667377471924, 993.5086669921875},
+		{1415.637939453125, 6.404666900634766, 993.5086669921875},
+		{1415, 6.3, 993},
+	}
+	indices, err := triangulateTunnelWallCDT(ring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(indices) != 12 {
+		t.Fatalf("want two adjoining wall panels, got %v", indices)
+	}
+	for start := 0; start < len(indices); start += 6 {
+		used := make(map[uint32]bool)
+		for _, index := range indices[start : start+6] {
+			used[index] = true
+		}
+		if !used[1] || !used[6] || used[2] || used[5] {
+			t.Fatalf("panel must share the retained station: %v", indices[start:start+6])
+		}
+	}
+}
+
 func TestShortRoofQuadUnfolding(t *testing.T) {
 	pos := [][3]float32{{0, 0, 0}, {0, 0, 0.00004}, {0.00012, 2.5, 0.00004}, {0, 2.5, 0}}
 	before := append([][3]float32(nil), pos...)
