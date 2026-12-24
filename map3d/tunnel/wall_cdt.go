@@ -15,24 +15,33 @@ func triangulateTunnelWallCDT(pos [][3]float32) ([]uint32, error) {
 	}
 	n := half * 2
 	indices := make([]uint32, 0, (half-1)*6)
-	for i := 0; i+1 < half; i++ {
-		source := [4]uint32{uint32(i), uint32(i + 1), uint32(n - 2 - i), uint32(n - 1 - i)}
+	start := 0
+	for end := 1; end < half; end++ {
+		source := [4]uint32{uint32(start), uint32(end), uint32(n - 1 - end), uint32(n - 1 - start)}
 		quad := [][3]float32{pos[source[0]], pos[source[1]], pos[source[2]], pos[source[3]]}
-		if quad[0] == quad[1] && quad[2] == quad[3] {
+		if sameWallStationPoint(quad[0], quad[1]) && sameWallStationPoint(quad[3], quad[2]) {
 			continue
 		}
 		local, err := triangulateWallSectionQuad(quad)
 		if err != nil {
-			return nil, fmt.Errorf("wall segment %d: %w", i, err)
+			return nil, fmt.Errorf("wall segment %d to %d: %w", start, end, err)
 		}
 		for _, index := range local {
 			indices = append(indices, source[index])
 		}
+		start = end
 	}
 	if len(indices) == 0 {
 		return nil, fmt.Errorf("CDT: wall has no nondegenerate segments")
 	}
 	return indices, nil
+}
+
+// 水平坐标量化为同一点时，允许断面间有微小高程噪声。
+// 上下两端都满足时才复用上一断面，前后墙片共用同一条边。
+func sameWallStationPoint(a, b [3]float32) bool {
+	const heightTolerance = 0.00001 // 米
+	return a[0] == b[0] && a[2] == b[2] && math.Abs(float64(a[1])-float64(b[1])) <= heightTolerance
 }
 
 // 判断墙面是否由反向排列的上下边界构成，返回每条边界的点数。
