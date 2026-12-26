@@ -50,7 +50,7 @@ func ResolveModelSource(source config.TilesetSourceConfig) (string, error) {
 		}
 		switch source.Road.BuildType {
 		case string(road.BuildTypeRoadSurface), string(road.BuildTypeRoadMarkSurface):
-		case string(road.BuildTypeBarrierWave):
+		case string(road.BuildTypeRoadSideWall):
 			if _, err := road.BarrierSweepPadding(barrierSubtypeOptions(source.Road)); err != nil {
 				return "", fmt.Errorf("source %s: %w", source.ID, err)
 			}

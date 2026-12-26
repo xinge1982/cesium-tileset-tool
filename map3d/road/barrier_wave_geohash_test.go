@@ -223,7 +223,7 @@ func TestBarrierWaveChainSliceTransformsAndBound(t *testing.T) {
 	x := box.MaxLng
 	y := (box.MinLat + box.MaxLat) / 2
 	makeFeature := func(id int, a, b float64) LineFeature {
-		return LineFeature{FeatureInput: FeatureInput{BuildType: BuildTypeBarrierWave, Fields: FeatureFields{"id": id, "bxdl": 5, "direction": 2, "feature_type": "wave_two"}, Geom: geom.NewLineString(geom.XYZ).MustSetCoords([]geom.Coord{{a, y, 10}, {b, y, 10}})}}
+		return LineFeature{FeatureInput: FeatureInput{BuildType: BuildTypeRoadSideWall, Fields: FeatureFields{"id": id, "bxdl": 5, "direction": 2, "feature_type": "wave_two"}, Geom: geom.NewLineString(geom.XYZ).MustSetCoords([]geom.Coord{{a, y, 10}, {b, y, 10}})}}
 	}
 	features := []LineFeature{makeFeature(1, x-.00012, x-.00002), makeFeature(2, x-.00002, x+.00012)}
 	ctx, err := ResolveTileContextAuto(TileContext{TileID: "source", SRID: 4326, UseENU: true}, nil, features, nil)
@@ -319,7 +319,7 @@ func TestBarrierWaveChainSliceTransformsAndBound(t *testing.T) {
 func TestBarrierWavePostInputOptions(t *testing.T) {
 	for _, override := range []bool{false, true} {
 		t.Run(strconv.FormatBool(override), func(t *testing.T) {
-			f := LineFeature{FeatureInput: FeatureInput{BuildType: BuildTypeBarrierWave, Fields: FeatureFields{"id": 1, "bxdl": 5, "direction": 2, "feature_type": "wave_two"}, Geom: geom.NewLineString(geom.XYZ).MustSetCoords([]geom.Coord{{121, 31, 10}, {121.0002, 31, 10}})}}
+			f := LineFeature{FeatureInput: FeatureInput{BuildType: BuildTypeRoadSideWall, Fields: FeatureFields{"id": 1, "bxdl": 5, "direction": 2, "feature_type": "wave_two"}, Geom: geom.NewLineString(geom.XYZ).MustSetCoords([]geom.Coord{{121, 31, 10}, {121.0002, 31, 10}})}}
 			opt := BarrierWaveGeohashOptions{OutputDir: t.TempDir(), Precision: 6, Posts: common.GuardrailPostOptions{Diameter: .16, Height: 1.25, Spacing: 2, LateralOffset: .3, RadialSegments: 16}}
 			height, diameter := float32(1.25), float32(.16)
 			if override {

@@ -68,7 +68,7 @@ const (
 	BuildTypeBarrierRigid              = common.BuildTypeBarrierRigid
 	BuildTypeBarrierNewJersey          = common.BuildTypeBarrierNewJersey
 	BuildTypeBarrierConcreteWall       = common.BuildTypeBarrierConcreteWall
-	BuildTypeBarrierWave               = common.BuildTypeBarrierWave
+	BuildTypeRoadSideWall               = common.BuildTypeRoadSideWall
 	BuildTypeBarrierGuardrailTwoWave   = common.BuildTypeBarrierGuardrailTwoWave
 	BuildTypeBarrierGuardrailThreeWave = common.BuildTypeBarrierGuardrailThreeWave
 	BuildTypeBarrierGuardrailNoseEnd   = common.BuildTypeBarrierGuardrailNoseEnd

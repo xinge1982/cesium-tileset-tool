@@ -60,7 +60,7 @@ func ensureRoadBuildIndexes(db *gorm.DB, table GeoTable, sources []config.Tilese
 				{name: roadIndexName(name, "_"+geometry+"_4326_gist"), definition: "USING gist ((" + transformed + "))"},
 				{name: roadIndexName(name, "_"+key+"_cursor"), definition: "USING btree (" + quoteIdentifier(key) + ")", cursor: key},
 			}
-			if i == 0 && (source.Road.BuildType == string(road.BuildTypeBarrierWave) || source.Road.BuildType == string(road.BuildTypeRoadMarking)) {
+			if i == 0 && (source.Road.BuildType == string(road.BuildTypeRoadSideWall) || source.Road.BuildType == string(road.BuildTypeRoadMarking)) {
 				indexes = append(indexes, roadIndex{
 					name: roadGeographyIndexName(name), definition: "USING gist ((" + transformed + "::geography))",
 				})

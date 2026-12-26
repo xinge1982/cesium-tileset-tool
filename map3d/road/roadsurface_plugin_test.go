@@ -1688,7 +1688,7 @@ func buildGuardrailTwoWaveFeaturesForTest(fc *geojson.FeatureCollection, texture
 		fields["feature_type"] = "wave_two"
 		features = append(features, LineFeature{
 			FeatureInput: FeatureInput{
-				BuildType: BuildTypeBarrierWave,
+				BuildType: BuildTypeRoadSideWall,
 				Geom:      fc.Features[i].Geometry,
 				Fields:    fields,
 				Features:  featureRowsFromGeoJSON(fc.Features[i].Properties, "barrier_wave_two"),
@@ -1713,7 +1713,7 @@ func buildGuardrailThreeWaveFeaturesForTest(fc *geojson.FeatureCollection, textu
 		fields["feature_type"] = "wave_three"
 		features = append(features, LineFeature{
 			FeatureInput: FeatureInput{
-				BuildType: BuildTypeBarrierWave,
+				BuildType: BuildTypeRoadSideWall,
 				Geom:      fc.Features[i].Geometry,
 				Fields:    fields,
 				Features:  featureRowsFromGeoJSON(fc.Features[i].Properties, "barrier_wave_three"),
@@ -1738,7 +1738,7 @@ func buildGuardrailNoseEndFeaturesForTest(fc *geojson.FeatureCollection, texture
 		fields["feature_type"] = "wave_nose_end"
 		features = append(features, LineFeature{
 			FeatureInput: FeatureInput{
-				BuildType: BuildTypeBarrierWave,
+				BuildType: BuildTypeRoadSideWall,
 				Geom:      fc.Features[i].Geometry,
 				Fields:    fields,
 				Features:  featureRowsFromGeoJSON(fc.Features[i].Properties, "barrier_wave_nose_end"),

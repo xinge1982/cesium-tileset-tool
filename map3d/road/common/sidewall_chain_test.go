@@ -10,7 +10,7 @@ import (
 )
 
 func chainTestFeature(id int, direction int, coords ...geom.Coord) LineFeature {
-	return LineFeature{FeatureInput: FeatureInput{BuildType: BuildTypeBarrierWave, Fields: FeatureFields{"id": id, "bxdl": 5, "feature_type": "wave_two", "direction": direction}, Geom: geom.NewLineString(geom.XYZ).MustSetCoords(coords)}}
+	return LineFeature{FeatureInput: FeatureInput{BuildType: BuildTypeRoadSideWall, Fields: FeatureFields{"id": id, "bxdl": 5, "feature_type": "wave_two", "direction": direction}, Geom: geom.NewLineString(geom.XYZ).MustSetCoords(coords)}}
 }
 func chainTestPrepare(t *testing.T, features []LineFeature) []LineFeature {
 	t.Helper()

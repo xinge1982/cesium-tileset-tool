@@ -529,7 +529,7 @@ feature := LineFeature{
 ```go
 feature := LineFeature{
     FeatureInput: FeatureInput{
-        BuildType: BuildTypeBarrierWave,
+        BuildType: BuildTypeRoadSideWall,
         Geom:      lineGeom,
         Fields: FeatureFields{
             "id":              3001,
@@ -551,7 +551,7 @@ feature := LineFeature{
 ```go
 feature := LineFeature{
     FeatureInput: FeatureInput{
-        BuildType: BuildTypeBarrierWave,
+        BuildType: BuildTypeRoadSideWall,
         Geom:      lineGeom,
         Fields: FeatureFields{
             "id":           3002,

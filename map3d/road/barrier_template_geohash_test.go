@@ -72,7 +72,7 @@ func TestBarrierTemplateGeohashSlices(t *testing.T) {
 				continue
 			}
 			features = append(features, LineFeature{FeatureInput: FeatureInput{
-				BuildType: BuildTypeBarrierWave, Geom: f.Geometry, Fields: featureFieldsFromGeoJSON(f.Properties),
+				BuildType: BuildTypeRoadSideWall, Geom: f.Geometry, Fields: featureFieldsFromGeoJSON(f.Properties),
 			}})
 		}
 	}

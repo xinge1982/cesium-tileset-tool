@@ -15,7 +15,7 @@ func NewBarrierWavePlugin() BarrierWavePlugin {
 }
 
 func (p BarrierWavePlugin) BuildType() common.BuildType {
-	return common.BuildTypeBarrierWave
+	return common.BuildTypeRoadSideWall
 }
 
 func (p BarrierWavePlugin) BuildLine(runtime common.BuildRuntime, feature common.LineFeature) ([]*gltf.Primitive, error) {
