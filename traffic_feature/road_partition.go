@@ -23,7 +23,7 @@ func roadPartitionCountQuery(table GeoTable, source config.TilesetSourceConfig, 
 	}
 	spatial := fmt.Sprintf("ST_Intersects(ST_Transform(t.%s,4326), p.bbox)", quoteIdentifier(geometry))
 	args := []any{}
-	if source.Road != nil && source.Road.BuildType == "barrier_wave" {
+	if source.Road != nil && source.Road.BuildType == "road_sidewall" {
 		// Count cells reached by the swept board/support offset as well as the input line.
 		// Otherwise deep cells adjacent to a centerline could be deleted as empty.
 		diameter, offset := float64(source.Road.Posts.Diameter), float64(source.Road.Posts.LateralOffset)

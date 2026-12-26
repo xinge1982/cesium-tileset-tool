@@ -135,7 +135,7 @@ Tilesets:
         name: 护栏路缘石
 
         road:
-          buildType: barrier_wave
+          buildType: road_sidewall
           waveSubtypeField: bxdl
           waveSubtypeMapping:
             "7": wave_two

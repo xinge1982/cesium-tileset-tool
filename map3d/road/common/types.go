@@ -23,7 +23,7 @@ const (
 	BuildTypeBarrierRigid              BuildType = "barrier_rigid"
 	BuildTypeBarrierNewJersey          BuildType = BuildTypeBarrierRigid
 	BuildTypeBarrierConcreteWall       BuildType = BuildTypeBarrierRigid
-	BuildTypeBarrierWave               BuildType = "barrier_wave"
+	BuildTypeBarrierWave               BuildType = "road_sidewall"
 	BuildTypeBarrierGuardrailTwoWave   BuildType = BuildTypeBarrierWave
 	BuildTypeBarrierGuardrailThreeWave BuildType = BuildTypeBarrierWave
 	BuildTypeBarrierGuardrailNoseEnd   BuildType = BuildTypeBarrierWave

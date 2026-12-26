@@ -554,7 +554,7 @@ Tilesets:
         name: 护栏路缘石
 
         road:
-          buildType: barrier_wave
+          buildType: road_sidewall
           batchSize: 100
           precision: 6
           materials:

@@ -65,7 +65,7 @@ sources:
       primaryKey: id
       geometryField: geom
     road:
-      buildType: barrier_wave
+      buildType: road_sidewall
       waveSubtype: wave_two
       posts:
         diameter: 0.114
@@ -74,7 +74,7 @@ sources:
         radialSegments: 12
 ```
 
-几何类型由 `road.buildType` 明确区分。目前支持 `road_surface`、`road_marking`、`road_mark_surface`、`barrier_wave`。原有设备源没有 `road`、`modelSource` 时仍按 `existing` 处理；配置 `road` 而省略 `modelSource` 时识别为 `generated-road`。不会依据 `hdpsidewall` 等表名自动改变旧源。
+几何类型由 `road.buildType` 明确区分。目前支持 `road_surface`、`road_marking`、`road_mark_surface`、`road_sidewall`。原有设备源没有 `road`、`modelSource` 时仍按 `existing` 处理；配置 `road` 而省略 `modelSource` 时识别为 `generated-road`。不会依据 `hdpsidewall` 等表名自动改变旧源。
 
 线状标线源使用 `LineString(Z)` 或 `MultiLineString(Z)`。可在同一个道路 tileset 的 `sources` 中添加以下配置。
 
@@ -139,7 +139,7 @@ sources:
 
 ```yaml
 road:
-  buildType: barrier_wave
+  buildType: road_sidewall
   waveSubtypeField: rail_kind
   waveSubtypeMapping:
     two: wave_two
@@ -151,11 +151,11 @@ road:
 
 这里的字段及编码仅为示例。映射未包含的类别不会参与统计或建模，过滤值通过 SQL 参数绑定。
 
-岳武项目在同一个 `barrier_wave` 源中使用 `bxdl` 区分波形护栏、新泽西护栏、路缘石和墙体。
+岳武项目在同一个 `road_sidewall` 源中使用 `bxdl` 区分波形护栏、新泽西护栏、路缘石和墙体。
 
 ```yaml
 road:
-  buildType: barrier_wave
+  buildType: road_sidewall
   waveSubtypeField: bxdl
   waveSubtypeMapping:
     "7": wave_two
@@ -205,13 +205,13 @@ road:
 | buildType | 可配置部位 | 生成器内部材质槽 |
 | --- | --- | --- |
 | road_surface | top / side / bottom | Top / Side / Bottom |
-| barrier_wave | rail / post | Top / Side |
+| road_sidewall | rail / post | Top / Side |
 
 护栏示例：
 
 ```yaml
 road:
-  buildType: barrier_wave
+  buildType: road_sidewall
   waveSubtypeField: feature_type
   materials:
     rail:

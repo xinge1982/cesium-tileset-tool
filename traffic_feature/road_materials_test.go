@@ -17,7 +17,7 @@ func TestRoadMaterialConfigMapping(t *testing.T) {
 	if err := yaml.Unmarshal([]byte(`
 id: wave
 road:
-  buildType: barrier_wave
+  buildType: road_sidewall
   texturePath: legacy.png
   materials:
     rail:
