@@ -1,4 +1,4 @@
-﻿# road LOD 设计说明
+# road LOD 设计说明
 
 ## 目标
 
@@ -68,7 +68,7 @@
 | `road_marking` | 不生成 | 只保留主标线，虚线降密 | 全量 |
 | `road_curb` | 不生成 | 保留，降低 profile 精度 | 全量 |
 | `barrier_rigid` | 保留 | 保留 | 保留 |
-| `barrier_wave` | 不生成或只保留板 | 保留板，立柱/连接器降密 | 全量 |
+| `road_sidewall` | 不生成或只保留板 | 保留板，立柱/连接器降密 | 全量 |
 | `barrier_noise_wall` | 只保留主板 | 主板 + 稀疏立柱 | 全量 |
 | `linear_instanced_model` | 不生成 | 稀疏实例 | 全量 |
 
@@ -224,7 +224,7 @@ LOD2：
 - `LOD1`: 正常
 - `LOD2`: 全量
 
-### 8. `barrier_wave`
+### 8. `road_sidewall`
 
 包含：
 - 二波板
@@ -311,7 +311,7 @@ LOD2：
 - `road_mark_surface`
 - `road_marking`
 - `road_curb`
-- `barrier_wave`
+- `road_sidewall`
 - `linear_instanced_model`
 
 ### LOD1
@@ -321,7 +321,7 @@ LOD2：
 
 降密：
 - `road_marking`
-- `barrier_wave`
+- `road_sidewall`
 - `barrier_noise_wall`
 - `linear_instanced_model`
 
@@ -390,7 +390,7 @@ func ResolveLODPolicy(buildType BuildType, featureType string, lod int) LODPolic
 优先接入：
 - `road_marking`
 - `linear_instanced_model`
-- `barrier_wave`
+- `road_sidewall`
 - `barrier_noise_wall`
 
 原因：

@@ -31,7 +31,7 @@ func TestRoadModelSourceClassification(t *testing.T) {
 			t.Fatalf("source without road settings selected for road generation: %v, %v", sources, err)
 		}
 	}
-	generated := config.TilesetSourceConfig{ModelSource: "generated-road", Table: config.TableConfig{Name: "walls"}, Road: &config.GeneratedRoadConfig{BuildType: "barrier_wave"}}
+	generated := config.TilesetSourceConfig{ModelSource: "generated-road", Table: config.TableConfig{Name: "walls"}, Road: &config.GeneratedRoadConfig{BuildType: "road_sidewall"}}
 	table := GeoTable{GeoTableNames: []string{"walls"}, TilesetSources: map[string]config.TilesetSourceConfig{"walls": generated}}
 	for _, mode := range []string{"generated-road", ""} {
 		generated.ModelSource = mode
@@ -63,7 +63,7 @@ func TestRoadModelSourceClassification(t *testing.T) {
 func TestRoadSourceOutputDirectoryNames(t *testing.T) {
 	source := config.TilesetSourceConfig{
 		Table: config.TableConfig{Name: "public.walls"},
-		Road:  &config.GeneratedRoadConfig{BuildType: "barrier_wave"},
+		Road:  &config.GeneratedRoadConfig{BuildType: "road_sidewall"},
 	}
 	table := GeoTable{GeoTableNames: []string{"walls"}, TilesetSources: map[string]config.TilesetSourceConfig{"walls": source}}
 	for _, tc := range []struct{ id, want string }{{"", "public.walls"}, {"侧护栏", "侧护栏"}, {"side_wall", "side_wall"}} {
@@ -94,7 +94,7 @@ func TestRoadSourceOutputDirectoryNames(t *testing.T) {
 
 // Bind filters consistently and count crossing geometries in all intersected cells.
 func TestRoadFeatureAndPartitionQueries(t *testing.T) {
-	source := config.TilesetSourceConfig{Table: config.TableConfig{Schema: "public", Name: "hdpsidewall", PrimaryKey: "fid", GeometryField: "shape"}, Road: &config.GeneratedRoadConfig{BuildType: "barrier_wave", FilterField: "bxdl", FilterValues: []string{"5", "7"}}}
+	source := config.TilesetSourceConfig{Table: config.TableConfig{Schema: "public", Name: "hdpsidewall", PrimaryKey: "fid", GeometryField: "shape"}, Road: &config.GeneratedRoadConfig{BuildType: "road_sidewall", FilterField: "bxdl", FilterValues: []string{"5", "7"}}}
 	query, args, err := roadFeatureQuery(source.Table, source.Road, roadFeatureReadOptions{Bound: [4]float64{120, 30, 122, 32}}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -167,7 +167,7 @@ func TestGenerateRoadSourcesForDatabaseLeaves(t *testing.T) {
 	walls := &geojson.FeatureCollection{Features: []*geojson.Feature{{Geometry: geom.NewLineString(geom.XYZ).MustSetCoords([]geom.Coord{{x - .00015, y, 10}, {x + .00015, y, 10}}), Properties: map[string]any{"id": "rail-1", "direction": json.Number("2"), "bxdl": 5}}}}
 	sources := map[string]config.TilesetSourceConfig{
 		"surface": {ID: "dlm", Table: config.TableConfig{Name: "surface"}, Road: &config.GeneratedRoadConfig{BuildType: "road_surface", Precision: 4, BatchSize: 2, CenterlineTable: &config.TableConfig{Name: "centers", PrimaryKey: "hroad_id"}}},
-		"walls":   {ID: "side_wall", Table: config.TableConfig{Name: "walls"}, Road: &config.GeneratedRoadConfig{BuildType: "barrier_wave", Precision: 4, WaveSubtype: "wave_two"}},
+		"walls":   {ID: "side_wall", Table: config.TableConfig{Name: "walls"}, Road: &config.GeneratedRoadConfig{BuildType: "road_sidewall", Precision: 4, WaveSubtype: "wave_two"}},
 	}
 	table := GeoTable{GeoTableNames: []string{"surface", "walls"}, TilesetSources: sources}
 	reads := map[string]int{}

@@ -1,4 +1,4 @@
-﻿# map3d/road 插件生成 GLB 逻辑说明
+# map3d/road 插件生成 GLB 逻辑说明
 
 本文整理 `map-tool\map3d\road` 当前各插件从输入到 GLB 的核心生成链路，重点说明：
 
@@ -166,7 +166,7 @@
 - `road_expansion_joint`
 - `road_curb`
 - `barrier_rigid`
-- `barrier_wave`
+- `road_sidewall`
 - `barrier_noise_wall`
 - `linear_instanced_model`
 - `road_toll_island`
@@ -509,7 +509,7 @@
 
 ---
 
-## 11. barrier_wave（二波板 / 三波板 / 鼻端护栏）
+## 11. road_sidewall（二波板 / 三波板 / 鼻端护栏）
 
 插件文件：
 - `map-tool\map3d\road\plugins\barrier_wave\plugin.go`
@@ -521,7 +521,7 @@
 
 ### 11.1 输入
 - GeoJSON：线
-- `BuildType = barrier_wave`
+- `BuildType = road_sidewall`
 - `feature_type`：
   - `wave_two`
   - `wave_three`
@@ -775,7 +775,7 @@
 - UV 主要沿线展开
 
 ### 16.4 板体 + 支撑件实例化类
-- `barrier_wave`
+- `road_sidewall`
 - `barrier_noise_wall`
 - `linear_instanced_model`
 
