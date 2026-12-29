@@ -56,7 +56,7 @@ func (b *SurfaceBuilder) BuildGuardrailWaveTemplates(feature LineFeature, lines 
 	var boards, posts []instancedTransform
 	for _, line := range lines {
 		points := dedupeLinePoints(line.Points)
-		if guardrailDirection(feature.Fields) == 2 {
+		if guardrailDirection(feature.Fields) == 1 {
 			points = slices.Clone(points)
 			slices.Reverse(points)
 		}
