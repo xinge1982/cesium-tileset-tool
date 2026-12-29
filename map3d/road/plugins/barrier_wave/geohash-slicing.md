@@ -142,7 +142,7 @@ result, err := road.BuildBarrierWaveGeohashSlices(features,
     })
 ```
 
-`features` contains WGS84 `LineFeature` values with `BuildTypeBarrierWave`, the
+`features` contains WGS84 `LineFeature` values with `BuildTypeRoadSideWall`, the
 appropriate `feature_type`, materials and business metadata. Precision zero
 defaults to six; four through seven are accepted.
 

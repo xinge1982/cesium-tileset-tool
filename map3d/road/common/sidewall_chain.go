@@ -70,7 +70,7 @@ func PrepareSidewallChains(features []LineFeature, coordinates *CoordinatePipeli
 	out := append([]LineFeature(nil), features...)
 	parts := []sidewallChainPart{}
 	for fi, f := range features {
-		if f.BuildType != BuildTypeBarrierWave {
+		if f.BuildType != BuildTypeRoadSideWall {
 			continue
 		}
 		kind := fmt.Sprint(f.Fields["feature_type"])

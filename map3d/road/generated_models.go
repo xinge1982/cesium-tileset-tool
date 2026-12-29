@@ -102,7 +102,7 @@ func BuildRoadModelSlices(ctx context.Context, input RoadModelInput, opt RoadMod
 			return nil, err
 		}
 		path, tiles = result.TilesetPath, result.Tiles
-	case BuildTypeBarrierWave:
+	case BuildTypeRoadSideWall:
 		features, err := BarrierWaveFeaturesFromGeoJSON(input.Features, opt)
 		if err != nil {
 			return nil, err
@@ -160,7 +160,7 @@ func BuildRoadModelSlices(ctx context.Context, input RoadModelInput, opt RoadMod
 // Convert wave lines outside test code while preserving complete property rows.
 // A subtype mapping deliberately skips unmatched source categories, e.g. other walls.
 func BarrierWaveFeaturesFromGeoJSON(fc *geojson.FeatureCollection, opt RoadModelOptions) ([]LineFeature, error) {
-	if err := ValidateRoadMaterials(BuildTypeBarrierWave, opt.Materials, opt.MaterialOverrides); err != nil {
+	if err := ValidateRoadMaterials(BuildTypeRoadSideWall, opt.Materials, opt.MaterialOverrides); err != nil {
 		return nil, err
 	}
 	if _, err := BarrierSweepPadding(opt); err != nil {
@@ -196,7 +196,7 @@ func BarrierWaveFeaturesFromGeoJSON(fc *geojson.FeatureCollection, opt RoadModel
 		fields["feature_type"] = kind
 		row := featureFieldsFromGeoJSON(fields)
 		row["type"] = "barrier_" + kind
-		featureInput := FeatureInput{BuildType: BuildTypeBarrierWave, Geom: f.Geometry, Fields: fields, Features: []FeatureFields{row}}
+		featureInput := FeatureInput{BuildType: BuildTypeRoadSideWall, Geom: f.Geometry, Fields: fields, Features: []FeatureFields{row}}
 		switch kind {
 		case "new_jersey", "new_jersey_with_rail", "new_jersey_without_rail":
 			path := strings.TrimSpace(opt.NewJerseyTemplates[kind])
@@ -218,7 +218,7 @@ func BarrierWaveFeaturesFromGeoJSON(fc *geojson.FeatureCollection, opt RoadModel
 		material, ok := materialSets[kind]
 		if !ok {
 			var err error
-			material, err = ResolveRoadMaterials(BuildTypeBarrierWave, kind, opt.TexturePath, opt.Materials, opt.MaterialOverrides)
+			material, err = ResolveRoadMaterials(BuildTypeRoadSideWall, kind, opt.TexturePath, opt.Materials, opt.MaterialOverrides)
 			if err != nil {
 				return nil, err
 			}

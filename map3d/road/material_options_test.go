@@ -19,7 +19,7 @@ import (
 
 // Resolve each part independently and preserve legacy board-only texture behavior.
 func TestRoadMaterialFallbacks(t *testing.T) {
-	legacy, err := ResolveRoadMaterials(BuildTypeBarrierWave, "wave_two", "legacy.png", nil, nil)
+	legacy, err := ResolveRoadMaterials(BuildTypeRoadSideWall, "wave_two", "legacy.png", nil, nil)
 	if err != nil || legacy.Top.Path != "legacy.png" || legacy.Side.Path != "" || legacy.Side.Color != "#8D949C" {
 		t.Fatal(legacy, err)
 	}
@@ -30,7 +30,7 @@ func TestRoadMaterialFallbacks(t *testing.T) {
 	}
 	before, _ := json.Marshal(overrides)
 	for _, tc := range []struct{ kind, path, color string }{{"wave_two", "default.png", ""}, {"wave_three", "three.png", ""}, {"wave_nose_end", "", "#445566"}} {
-		set, err := ResolveRoadMaterials(BuildTypeBarrierWave, tc.kind, "legacy.png", defaults, overrides)
+		set, err := ResolveRoadMaterials(BuildTypeRoadSideWall, tc.kind, "legacy.png", defaults, overrides)
 		if err != nil || set.Top.Path != tc.path || set.Top.Color != tc.color || set.Side.Color != "#112233" {
 			t.Fatal(tc, set, err)
 		}
@@ -48,7 +48,7 @@ func TestRoadMaterialFallbacks(t *testing.T) {
 		t.Fatal(fallback, err)
 	}
 	// Empty overrides inherit the configured default, not a stale legacy texture.
-	inherited, err := ResolveRoadMaterials(BuildTypeBarrierWave, "wave_three", "legacy.png", defaults, map[string]map[string]RoadMaterialOptions{"wave_three": {"rail": {}}})
+	inherited, err := ResolveRoadMaterials(BuildTypeRoadSideWall, "wave_three", "legacy.png", defaults, map[string]map[string]RoadMaterialOptions{"wave_three": {"rail": {}}})
 	if err != nil || inherited.Top.Path != "default.png" {
 		t.Fatal(inherited, err)
 	}
@@ -61,10 +61,10 @@ func TestRoadMaterialValidation(t *testing.T) {
 		defaults  map[string]RoadMaterialOptions
 		overrides map[string]map[string]RoadMaterialOptions
 	}{
-		{BuildTypeBarrierWave, map[string]RoadMaterialOptions{"top": {Color: "#ffffff"}}, nil},
+		{BuildTypeRoadSideWall, map[string]RoadMaterialOptions{"top": {Color: "#ffffff"}}, nil},
 		{BuildTypeRoadSurface, map[string]RoadMaterialOptions{"rail": {Color: "#ffffff"}}, nil},
-		{BuildTypeBarrierWave, map[string]RoadMaterialOptions{"rail": {TexturePath: "a.png", Color: "#ffffff"}}, nil},
-		{BuildTypeBarrierWave, nil, map[string]map[string]RoadMaterialOptions{"wave_tree": {"rail": {TexturePath: "a.png"}}}},
+		{BuildTypeRoadSideWall, map[string]RoadMaterialOptions{"rail": {TexturePath: "a.png", Color: "#ffffff"}}, nil},
+		{BuildTypeRoadSideWall, nil, map[string]map[string]RoadMaterialOptions{"wave_tree": {"rail": {TexturePath: "a.png"}}}},
 		{BuildTypeRoadSurface, nil, map[string]map[string]RoadMaterialOptions{"road_surface": {"post": {Color: "#ffffff"}}}},
 	} {
 		if err := ValidateRoadMaterials(tc.build, tc.defaults, tc.overrides); err == nil {
@@ -132,7 +132,7 @@ func TestGeneratedRoadPartTextures(t *testing.T) {
 		x := 121 + float64(i)*.0002
 		fc.Features = append(fc.Features, &geojson.Feature{Geometry: geom.NewLineString(geom.XYZ).MustSetCoords([]geom.Coord{{x, 31, 10}, {x + .0001, 31, 10}}), Properties: map[string]any{"id": kind, "feature_type": kind, "direction": 2}})
 	}
-	opt := RoadModelOptions{BuildType: BuildTypeBarrierWave, OutputDir: filepath.Join(dir, "tileset"), Precision: 6,
+	opt := RoadModelOptions{BuildType: BuildTypeRoadSideWall, OutputDir: filepath.Join(dir, "tileset"), Precision: 6,
 		Materials:         map[string]RoadMaterialOptions{"rail": {TexturePath: paths[0]}, "post": {TexturePath: paths[3]}},
 		MaterialOverrides: map[string]map[string]RoadMaterialOptions{"wave_three": {"rail": {TexturePath: paths[1]}}, "wave_nose_end": {"rail": {TexturePath: paths[2]}}},
 	}

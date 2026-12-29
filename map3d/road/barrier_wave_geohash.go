@@ -68,7 +68,7 @@ func BuildBarrierWaveGeohashSlices(features []LineFeature, opt BarrierWaveGeohas
 		return nil, fmt.Errorf("no barrier wave features")
 	}
 	for _, f := range features {
-		if f.BuildType != BuildTypeBarrierWave {
+		if f.BuildType != BuildTypeRoadSideWall {
 			return nil, fmt.Errorf("unexpected build type %q", f.BuildType)
 		}
 	}

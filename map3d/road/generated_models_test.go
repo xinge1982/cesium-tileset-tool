@@ -19,7 +19,7 @@ import (
 func TestBuildRoadModelSlicesPublicAPI(t *testing.T) {
 	box := geohash.BoundingBox(geohash.EncodeWithPrecision(31, 121, 6))
 	x, y := box.MaxLng, (box.MinLat+box.MaxLat)/2
-	for _, kind := range []BuildType{BuildTypeRoadSurface, BuildTypeBarrierWave, BuildTypeRoadMarking} {
+	for _, kind := range []BuildType{BuildTypeRoadSurface, BuildTypeRoadSideWall, BuildTypeRoadMarking} {
 		t.Run(string(kind), func(t *testing.T) {
 			var geometry geom.T
 			if kind == BuildTypeRoadSurface {
@@ -109,7 +109,7 @@ func TestBarrierWaveFeatureConversion(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err = BuildRoadModelSlices(ctx, RoadModelInput{Features: fc}, RoadModelOptions{BuildType: BuildTypeBarrierWave, OutputDir: t.TempDir()}); err != context.Canceled {
+	if _, err = BuildRoadModelSlices(ctx, RoadModelInput{Features: fc}, RoadModelOptions{BuildType: BuildTypeRoadSideWall, OutputDir: t.TempDir()}); err != context.Canceled {
 		t.Fatal(err)
 	}
 }
