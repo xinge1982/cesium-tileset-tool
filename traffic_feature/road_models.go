@@ -51,7 +51,11 @@ func ResolveModelSource(source config.TilesetSourceConfig) (string, error) {
 		switch source.Road.BuildType {
 		case string(road.BuildTypeRoadSurface), string(road.BuildTypeRoadMarkSurface):
 		case string(road.BuildTypeRoadSideWall):
-			if _, err := road.BarrierSweepPadding(barrierSubtypeOptions(source.Road)); err != nil {
+			options := barrierSubtypeOptions(source.Road)
+			if _, err := road.BarrierSweepPadding(options); err != nil {
+				return "", fmt.Errorf("source %s: %w", source.ID, err)
+			}
+			if err := road.ValidateAntiGlareTemplates(options); err != nil {
 				return "", fmt.Errorf("source %s: %w", source.ID, err)
 			}
 		case string(road.BuildTypeRoadMarking):
@@ -520,9 +524,22 @@ func barrierSubtypeOptions(source *config.GeneratedRoadConfig) road.RoadModelOpt
 			profiles[kind] = road.BarrierSweepProfile{Width: profile.Width, Height: profile.Height}
 		}
 	}
+	var antiGlare map[string]road.AntiGlareTemplateOptions
+	if len(source.AntiGlareTemplates) > 0 {
+		antiGlare = make(map[string]road.AntiGlareTemplateOptions, len(source.AntiGlareTemplates))
+		for kind, tmpl := range source.AntiGlareTemplates {
+			antiGlare[kind] = road.AntiGlareTemplateOptions{
+				ModelPath:   tmpl.ModelPath,
+				Spacing:     tmpl.Spacing,
+				StartOffset: tmpl.StartOffset,
+				YawDeg:      tmpl.YawDeg,
+			}
+		}
+	}
 	return road.RoadModelOptions{
 		WaveSubtype: source.WaveSubtype, WaveSubtypeField: source.WaveSubtypeField, WaveSubtypeMapping: source.WaveSubtypeMapping,
-		WavePostTemplates: source.WavePostTemplates, NewJerseyTemplates: source.NewJerseyTemplates, BarrierSweeps: profiles,
+		WavePostTemplates: source.WavePostTemplates, NewJerseyTemplates: source.NewJerseyTemplates,
+		AntiGlareTemplates: antiGlare, BarrierSweeps: profiles,
 	}
 }
 

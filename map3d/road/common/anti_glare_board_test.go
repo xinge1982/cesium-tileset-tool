@@ -47,3 +47,33 @@ func TestBuildAntiGlareBoardTransforms(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildAntiGlareBoardTransformsWithYaw(t *testing.T) {
+	line := LocalLine{
+		Points: [][3]float32{
+			{0, 0, 0},
+			{2, 0, 0},
+		},
+	}
+	base, err := buildAntiGlareBoardTransformsWithYaw(line, 2, 0, 0)
+	if err != nil {
+		t.Fatalf("build base transforms: %v", err)
+	}
+	if len(base) != 2 || base[0].Rotation != quaternionFromForward([3]float32{1, 0, 0}) {
+		t.Fatalf("zero yaw changed rotation: %+v", base)
+	}
+
+	rotated, err := buildAntiGlareBoardTransformsWithYaw(line, 2, 0, 90)
+	if err != nil {
+		t.Fatalf("build rotated transforms: %v", err)
+	}
+	// Forward +X (heading 90deg) + 90deg yaw = heading 180deg => forward (0, 0, -1).
+	wantRot := quaternionFromForward([3]float32{0, 0, -1})
+	for i, tr := range rotated {
+		for axis := range tr.Rotation {
+			if diff := tr.Rotation[axis] - wantRot[axis]; diff > 0.0001 || diff < -0.0001 {
+				t.Fatalf("transform %d rotation got %v want %v", i, tr.Rotation, wantRot)
+			}
+		}
+	}
+}

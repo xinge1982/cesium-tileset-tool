@@ -1055,6 +1055,10 @@ func (b *SurfaceBuilder) BuildAntiGlareBoard(feature LineFeature, lines []LocalL
 		spacing = defaultAntiGlareBoardSpacing
 	}
 	startOffset := featureFieldFloat32(feature.Fields, "startoffset")
+	yawDeg := featureFieldFloat32(feature.Fields, "yaw_offset")
+	if yawDeg == 0 {
+		yawDeg = featureFieldFloat32(feature.Fields, "yaw_deg")
+	}
 
 	featureID := uint32(0)
 	if b.metadata != nil {
@@ -1066,7 +1070,7 @@ func (b *SurfaceBuilder) BuildAntiGlareBoard(feature LineFeature, lines []LocalL
 
 	nodeCount := 0
 	for i := range lines {
-		transforms, err := buildAntiGlareBoardTransforms(lines[i], spacing, startOffset)
+		transforms, err := buildAntiGlareBoardTransformsWithYaw(lines[i], spacing, startOffset, yawDeg)
 		if err != nil {
 			return nil, fmt.Errorf("build anti glare board transforms for line %d: %w", i, err)
 		}

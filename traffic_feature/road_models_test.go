@@ -336,3 +336,28 @@ func TestGenerateRoadSourcesForDatabaseLeaves(t *testing.T) {
 		t.Fatal("duplicate database leaf accepted")
 	}
 }
+
+func TestResolveModelSourceAntiGlareTemplates(t *testing.T) {
+	source := config.TilesetSourceConfig{
+		ID:          "side_wall",
+		ModelSource: "generated-road",
+		Table:       config.TableConfig{Name: "walls"},
+		Road: &config.GeneratedRoadConfig{
+			BuildType: "road_sidewall",
+			AntiGlareTemplates: map[string]config.GeneratedAntiGlareTemplateConfig{
+				"anti_glare_board": {ModelPath: "anti-glare.glb", Spacing: 1.5, StartOffset: 0.25, YawDeg: 15},
+			},
+		},
+	}
+	if got, err := ResolveModelSource(source); err != nil || got != ModelSourceGeneratedRoad {
+		t.Fatalf("valid antiGlareTemplates rejected: got %q, %v", got, err)
+	}
+	source.Road.AntiGlareTemplates["anti_glare_board"] = config.GeneratedAntiGlareTemplateConfig{Spacing: 1.5}
+	if _, err := ResolveModelSource(source); err == nil {
+		t.Fatal("expected error when antiGlareTemplates modelPath is missing")
+	}
+	source.Road.AntiGlareTemplates["anti_glare_board"] = config.GeneratedAntiGlareTemplateConfig{ModelPath: "anti-glare.glb", Spacing: -1}
+	if _, err := ResolveModelSource(source); err == nil {
+		t.Fatal("expected error when antiGlareTemplates spacing is negative")
+	}
+}

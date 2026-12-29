@@ -133,13 +133,23 @@ type GeneratedRoadConfig struct {
 	WaveSubtypeField   string                                            `yaml:"waveSubtypeField" json:"waveSubtypeField"`
 	WaveSubtypeMapping map[string]string                                 `yaml:"waveSubtypeMapping" json:"waveSubtypeMapping"`
 	// WavePostTemplates opts wave_two and wave_three into the paired board and post templates.
-	WavePostTemplates  map[string]string                      `yaml:"wavePostTemplates,omitempty" json:"wavePostTemplates,omitempty"`
-	NewJerseyTemplates map[string]string                      `yaml:"newJerseyTemplates,omitempty" json:"newJerseyTemplates,omitempty"`
-	BarrierSweeps      map[string]GeneratedBarrierSweepConfig `yaml:"barrierSweeps,omitempty" json:"barrierSweeps,omitempty"`
-	FilterField        string                                 `yaml:"filterField" json:"filterField"`
-	FilterValues       []string                               `yaml:"filterValues" json:"filterValues"`
-	Posts              GeneratedRoadPostConfig                `yaml:"posts" json:"posts"`
-	Marking            GeneratedRoadMarkingConfig             `yaml:"marking,omitempty" json:"marking,omitempty"`
+	WavePostTemplates  map[string]string                           `yaml:"wavePostTemplates,omitempty" json:"wavePostTemplates,omitempty"`
+	NewJerseyTemplates map[string]string                           `yaml:"newJerseyTemplates,omitempty" json:"newJerseyTemplates,omitempty"`
+	AntiGlareTemplates map[string]GeneratedAntiGlareTemplateConfig `yaml:"antiGlareTemplates,omitempty" json:"antiGlareTemplates,omitempty"`
+	BarrierSweeps      map[string]GeneratedBarrierSweepConfig      `yaml:"barrierSweeps,omitempty" json:"barrierSweeps,omitempty"`
+	FilterField        string                                      `yaml:"filterField" json:"filterField"`
+	FilterValues       []string                                    `yaml:"filterValues" json:"filterValues"`
+	Posts              GeneratedRoadPostConfig                     `yaml:"posts" json:"posts"`
+	Marking            GeneratedRoadMarkingConfig                  `yaml:"marking,omitempty" json:"marking,omitempty"`
+}
+
+// Configure a single anti-glare board GLB template placed at fixed spacing along a line.
+// Spacing and startOffset are in metres; yawDeg rotates each board around the vertical axis.
+type GeneratedAntiGlareTemplateConfig struct {
+	ModelPath   string  `yaml:"modelPath,omitempty" json:"modelPath,omitempty"`
+	Spacing     float32 `yaml:"spacing,omitempty" json:"spacing,omitempty"`
+	StartOffset float32 `yaml:"startOffset,omitempty" json:"startOffset,omitempty"`
+	YawDeg      float32 `yaml:"yawDeg,omitempty" json:"yawDeg,omitempty"`
 }
 
 // Specify the fixed swept section dimensions in metres.

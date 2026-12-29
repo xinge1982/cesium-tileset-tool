@@ -15,6 +15,10 @@ const defaultAntiGlareBoardSpacing = float32(1.0)
 // 3. 朝向取插入点所在小线段的方向；
 // 4. 防眩板模板模型沿线方向按本地 +Z 贴合线段方向。
 func buildAntiGlareBoardTransforms(line LocalLine, spacing, startOffset float32) ([]instancedTransform, error) {
+	return buildAntiGlareBoardTransformsWithYaw(line, spacing, startOffset, 0)
+}
+
+func buildAntiGlareBoardTransformsWithYaw(line LocalLine, spacing, startOffset, yawDeg float32) ([]instancedTransform, error) {
 	points := dedupeLinePoints(line.Points)
 	if len(points) < 2 {
 		return nil, fmt.Errorf("anti glare board line requires at least 2 distinct points")
@@ -40,11 +44,20 @@ func buildAntiGlareBoardTransforms(line LocalLine, spacing, startOffset float32)
 		sample := samplePolylineAt(points, cum, dist)
 		transforms = append(transforms, instancedTransform{
 			Translation: sample.Point,
-			Rotation:    quaternionFromForward(sample.Forward),
+			Rotation:    antiGlareBoardRotation(sample.Forward, yawDeg),
 			Scale:       [3]float32{1, 1, 1},
 		})
 	}
 	return transforms, nil
+}
+
+func antiGlareBoardRotation(forward [3]float32, yawDeg float32) [4]float32 {
+	if yawDeg == 0 {
+		return quaternionFromForward(forward)
+	}
+	heading := math.Atan2(float64(forward[0]), float64(forward[2])) + float64(yawDeg)*math.Pi/180
+	s, c := math.Sincos(heading / 2)
+	return [4]float32{0, float32(s), 0, float32(c)}
 }
 
 func antiGlareBoardStartDistance(spacing, startOffset float32) float32 {

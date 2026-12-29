@@ -54,11 +54,21 @@ type RoadModelOptions struct {
 	WaveSubtypeMapping map[string]string
 	WavePostTemplates  map[string]string
 	NewJerseyTemplates map[string]string
+	AntiGlareTemplates map[string]AntiGlareTemplateOptions
 	BarrierSweeps      map[string]BarrierSweepProfile
 	Posts              common.GuardrailPostOptions
 	Chains             common.SidewallChainOptions
 	BuildOptions       *BuildOptions
 	Marking            RoadMarkingOptions
+}
+
+// AntiGlareTemplateOptions configures a single anti-glare board GLB template placed along a line.
+// Spacing and StartOffset are in metres; YawDeg rotates each board around the vertical axis.
+type AntiGlareTemplateOptions struct {
+	ModelPath   string
+	Spacing     float32
+	StartOffset float32
+	YawDeg      float32
 }
 
 // Return generated GLB leaves, optionally with a standalone tileset.
@@ -205,6 +215,32 @@ func BarrierWaveFeaturesFromGeoJSON(fc *geojson.FeatureCollection, opt RoadModel
 			}
 			features = append(features, LineFeature{FeatureInput: featureInput, BarrierTemplatePath: path})
 			continue
+		case "anti_glare_board":
+			tmpl, ok := opt.AntiGlareTemplates[kind]
+			if !ok || strings.TrimSpace(tmpl.ModelPath) == "" {
+				return nil, fmt.Errorf("road sidewall feature %d requires antiGlareTemplates.%s.modelPath", i, kind)
+			}
+			if err := validateAntiGlareTemplateOptions(kind, tmpl); err != nil {
+				return nil, err
+			}
+			fields["model_path"] = strings.TrimSpace(tmpl.ModelPath)
+			if tmpl.Spacing > 0 && !hasPositiveNumericField(fields, "spacing") && !hasPositiveNumericField(fields, "interval") {
+				fields["spacing"] = tmpl.Spacing
+			}
+			if tmpl.StartOffset != 0 {
+				if _, exists := fields["startoffset"]; !exists {
+					fields["startoffset"] = tmpl.StartOffset
+				}
+			}
+			if tmpl.YawDeg != 0 {
+				if _, exists := fields["yaw_offset"]; !exists {
+					if _, existsDeg := fields["yaw_deg"]; !existsDeg {
+						fields["yaw_deg"] = tmpl.YawDeg
+					}
+				}
+			}
+			features = append(features, LineFeature{FeatureInput: featureInput})
+			continue
 		case "wave_two", "wave_three", "wave_nose_end", "road_curb", "concrete_wall":
 		default:
 			return nil, fmt.Errorf("wave feature %d has unsupported subtype %q", i, kind)
@@ -266,4 +302,52 @@ func validateRoadModelGeometry(fc *geojson.FeatureCollection, surface bool) erro
 		}
 	}
 	return nil
+}
+
+// ValidateAntiGlareTemplates checks configured anti-glare board templates before export starts.
+func ValidateAntiGlareTemplates(opt RoadModelOptions) error {
+	for kind, tmpl := range opt.AntiGlareTemplates {
+		if strings.TrimSpace(tmpl.ModelPath) == "" {
+			return fmt.Errorf("antiGlareTemplates.%s requires modelPath", kind)
+		}
+		if err := validateAntiGlareTemplateOptions(kind, tmpl); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateAntiGlareTemplateOptions(kind string, tmpl AntiGlareTemplateOptions) error {
+	if tmpl.Spacing < 0 || math.IsNaN(float64(tmpl.Spacing)) || math.IsInf(float64(tmpl.Spacing), 0) {
+		return fmt.Errorf("antiGlareTemplates.%s.spacing must be finite and non-negative", kind)
+	}
+	if math.IsNaN(float64(tmpl.StartOffset)) || math.IsInf(float64(tmpl.StartOffset), 0) {
+		return fmt.Errorf("antiGlareTemplates.%s.startOffset must be finite", kind)
+	}
+	if math.IsNaN(float64(tmpl.YawDeg)) || math.IsInf(float64(tmpl.YawDeg), 0) {
+		return fmt.Errorf("antiGlareTemplates.%s.yawDeg must be finite", kind)
+	}
+	return nil
+}
+
+func hasPositiveNumericField(fields FeatureFields, key string) bool {
+	v, ok := fields[key]
+	if !ok || v == nil {
+		return false
+	}
+	switch n := v.(type) {
+	case float64:
+		return n > 0
+	case float32:
+		return n > 0
+	case int:
+		return n > 0
+	case int64:
+		return n > 0
+	case json.Number:
+		f, err := n.Float64()
+		return err == nil && f > 0
+	default:
+		return false
+	}
 }

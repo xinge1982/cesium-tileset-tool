@@ -147,6 +147,8 @@ Tilesets:
             "25": new_jersey_without_rail
             "1": road_curb
             "5": concrete_wall
+            # 放入防眩板模板 GLB 后取消注释以编译 bxdl=11 防眩设施。
+            # "11": anti_glare_board
           barrierSweeps:
             road_curb:
               width: 0.13
@@ -162,6 +164,13 @@ Tilesets:
             new_jersey: networks/models/road/new-jersey-6.glb
             new_jersey_with_rail: networks/models/road/new-jersey-21.glb
             new_jersey_without_rail: networks/models/road/new-jersey-25.glb
+          # 防眩板单板模板沿线按固定间距实例化摆放（模型本地 +Z 沿线方向，spacing/startOffset 单位米，yawDeg 为绕竖直轴旋转角度）。
+          # antiGlareTemplates:
+          #   anti_glare_board:
+          #     modelPath: networks/models/road/anti-glare-board.glb
+          #     spacing: 1.0
+          #     startOffset: 0
+          #     yawDeg: 0
           batchSize: 100
           precision: 6
           materials:

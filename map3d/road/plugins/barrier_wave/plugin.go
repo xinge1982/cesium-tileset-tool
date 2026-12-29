@@ -58,6 +58,8 @@ func (p BarrierWavePlugin) BuildLine(runtime common.BuildRuntime, feature common
 			prs, err = runtime.Meshes.BuildRoadCurb(clipped[i], lines)
 		case "concrete_wall":
 			prs, err = runtime.Meshes.BuildConcreteWall(clipped[i], lines)
+		case "anti_glare_board":
+			prs, err = runtime.Meshes.BuildAntiGlareBoard(clipped[i], lines)
 		default:
 			err = fmt.Errorf("unsupported barrier wave feature_type: %s", barrierWaveFeatureType(clipped[i].Fields))
 		}

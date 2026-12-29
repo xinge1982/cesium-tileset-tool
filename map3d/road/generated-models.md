@@ -167,6 +167,7 @@ road:
     "25": new_jersey_without_rail
     "1": road_curb
     "5": concrete_wall
+    "11": anti_glare_board
   barrierSweeps:
     road_curb: {width: 0.13, height: 0.15}
     concrete_wall: {width: 0.30, height: 1.00}
@@ -174,9 +175,17 @@ road:
     new_jersey: networks/models/road/new-jersey-6.glb
     new_jersey_with_rail: networks/models/road/new-jersey-21.glb
     new_jersey_without_rail: networks/models/road/new-jersey-25.glb
+  antiGlareTemplates:
+    anti_glare_board:
+      modelPath: networks/models/road/anti-glare-board.glb
+      spacing: 1.0
+      startOffset: 0
+      yawDeg: 0
 ```
 
 三个模板使用内嵌材质。路径相对于执行编译命令的工作目录，也可用绝对路径。模型使用米制，glTF `+X` 沿线、`+Y` 向上，地面起端为原点。模型包含静态网格，导出前应将变换应用到网格。编译使用源线的 Z 值和坡度，每个直线段的最后一份模板沿 X 缩放以对齐接缝。同一条线的平面折角根据模板外侧宽度和转角适当延长相邻两段，尖角和短折线限制延长量。GPU 实例按中点归入一个 Geohash 叶子，和其他护栏一起写入 `barrier.glb`。
+
+`anti_glare_board`（`bxdl=11` 防眩设施）通过 `antiGlareTemplates.anti_glare_board` 配置单块防眩板 GLB 模板，按 `spacing`（默认 `1.0` 米）沿线定距实例化摆放。`modelPath` 必填；`startOffset` 为起始偏移（米），`yawDeg` 为绕竖直轴（`+Y`）的附加安装角度（度）。要素属性中的 `spacing`/`interval`、`startoffset`、`yaw_offset`/`yaw_deg` 会优先覆盖配置默认值。模板本地 `+Z` 沿线方向，各实例按自身坐标锚点归入 Geohash 叶子并写入 `barrier.glb`。
 
 路缘石和墙体沿完整原始线扫掠并在网格阶段按 Geohash 裁切，保留源线的 Z、方向和要素 ID。墙体使用带端盖的矩形截面。`barrierSweeps` 的宽高为米，默认值如上。岳武路缘石使用 `lys.png`，墙体使用 `snq_01.png`，可在 `materialOverrides.<子类型>.rail` 中换材质。
 
