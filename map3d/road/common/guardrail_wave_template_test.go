@@ -33,3 +33,31 @@ func TestGuardrailTemplateJointPostAtCorner(t *testing.T) {
 		t.Fatal("placed a post across a gap")
 	}
 }
+
+func TestGuardrailTemplateSupportPost(t *testing.T) {
+	support := instancedTransform{
+		Translation: [3]float32{4, 0.5, 0},
+		Rotation:    quaternionFromForward([3]float32{1, 0, 0}),
+		Scale:       [3]float32{1, 1, 1},
+	}
+	post := guardrailTemplateSupportPost(support, false, -0.05)
+	if math.Abs(float64(post.Translation[2]-(-0.05))) > 1e-6 {
+		t.Fatalf("expected rearZ shift -0.05 on +Z, got %v", post.Translation)
+	}
+	if post.Rotation[0] != 0 || post.Rotation[2] != 0 {
+		t.Fatalf("post must stay upright: %+v", post)
+	}
+	fwd := rotateVec3(post.Rotation, [3]float32{1, 0, 0})
+	if math.Abs(float64(fwd[0]-1)) > 1e-6 || math.Abs(float64(fwd[2])) > 1e-6 {
+		t.Fatalf("post +X direction %v, want +X", fwd)
+	}
+
+	reversed := guardrailTemplateSupportPost(support, true, -0.05)
+	if math.Abs(float64(reversed.Translation[2]-0.05)) > 1e-6 {
+		t.Fatalf("expected reversed rearZ shift +0.05 on Z, got %v", reversed.Translation)
+	}
+	revFwd := rotateVec3(reversed.Rotation, [3]float32{1, 0, 0})
+	if math.Abs(float64(revFwd[0]-(-1))) > 1e-6 || math.Abs(float64(revFwd[2])) > 1e-6 {
+		t.Fatalf("reversed post +X direction %v, want -X", revFwd)
+	}
+}

@@ -11,12 +11,12 @@ import (
 // configured post's origin on the board's rear face at each joint.
 func (b *SurfaceBuilder) BuildGuardrailWaveTemplates(feature LineFeature, lines []LocalLine) error {
 	kind := featureFieldString(feature.Fields, "feature_type")
-	var baseHeight float32
+	var baseHeight, defaultPanel float32
 	switch kind {
 	case "wave_two":
-		baseHeight = defaultGuardrailRailHeight
+		baseHeight, defaultPanel = defaultGuardrailRailHeight, defaultGuardrailRailHeightAll
 	case "wave_three":
-		baseHeight = defaultGuardrailThreeWaveRailHeight
+		baseHeight, defaultPanel = defaultGuardrailThreeWaveRailHeight, defaultGuardrailThreeWaveRailHeightAll
 	default:
 		return fmt.Errorf("unsupported wave post subtype %q", kind)
 	}
@@ -41,11 +41,17 @@ func (b *SurfaceBuilder) BuildGuardrailWaveTemplates(feature LineFeature, lines 
 	if err != nil {
 		return fmt.Errorf("%s post template: %w", kind, err)
 	}
+	railHeight, railHeightAll := guardrailRailHeights(feature.Fields, baseHeight, defaultPanel)
+	postOpts, err := resolveGuardrailPosts(feature.GuardrailPosts, railHeight, railHeightAll)
+	if err != nil {
+		return err
+	}
 
+	reverseBoard := guardrailDirection(feature.Fields) == 1
 	var boards, posts []instancedTransform
-	for _, line := range lines {
+	for lineIndex, line := range lines {
 		points := dedupeLinePoints(line.Points)
-		if guardrailDirection(feature.Fields) == 1 {
+		if reverseBoard {
 			points = slices.Clone(points)
 			slices.Reverse(points)
 		}
@@ -53,14 +59,20 @@ func (b *SurfaceBuilder) BuildGuardrailWaveTemplates(feature LineFeature, lines 
 		for i := 1; i < len(points); i++ {
 			panels = append(panels, GuardrailTemplateSegments(points[i-1], points[i], baseHeight, dimensions.Length)...)
 		}
-		for i := 1; i < len(panels); i++ {
-			if post, ok := guardrailTemplateJointPost(panels[i-1], panels[i], dimensions.Length, baseHeight, float32(dimensions.MinZ)); ok {
-				posts = append(posts, post)
+		if len(panels) > 0 {
+			var sampling *LineChainSampling
+			if len(feature.ChainSampling) > 0 {
+				if len(feature.ChainSampling) != len(lines) {
+					return fmt.Errorf("guardrail chain part count changed")
+				}
+				sampling = &feature.ChainSampling[lineIndex]
 			}
-		}
-		if line.Closed && len(panels) > 1 {
-			if post, ok := guardrailTemplateJointPost(panels[len(panels)-1], panels[0], dimensions.Length, baseHeight, float32(dimensions.MinZ)); ok {
-				posts = append(posts, post)
+			supports, err := guardrailChainSupportTransforms(line, sampling, postOpts.Spacing)
+			if err != nil {
+				return err
+			}
+			for _, support := range supports {
+				posts = append(posts, guardrailTemplateSupportPost(support, reverseBoard, float32(dimensions.MinZ)))
 			}
 		}
 		boards = append(boards, panels...)
@@ -77,6 +89,25 @@ func (b *SurfaceBuilder) BuildGuardrailWaveTemplates(feature LineFeature, lines 
 		addInstancedMeshNode(b.doc, postMesh, "barrier_"+kind+"_post", posts, featureID)
 	}
 	return nil
+}
+
+// guardrailTemplateSupportPost converts a chain-sampled support into an upright
+// post template transform aligned to the board's rear face.
+func guardrailTemplateSupportPost(support instancedTransform, reverseBoard bool, rearZ float32) instancedTransform {
+	forward := rotateVec3(support.Rotation, [3]float32{0, 0, 1})
+	dx, dz := normalize2(float64(forward[0]), float64(forward[2]))
+	if reverseBoard {
+		dx, dz = -dx, -dz
+	}
+	joint := support.Translation
+	joint[0] -= float32(dz) * rearZ
+	joint[2] += float32(dx) * rearZ
+	sin, cos := math.Sincos(-math.Atan2(dz, dx) / 2)
+	return instancedTransform{
+		Translation: joint,
+		Rotation:    [4]float32{0, float32(sin), 0, float32(cos)},
+		Scale:       [3]float32{1, 1, 1},
+	}
 }
 
 // guardrailTemplateJointPost puts one upright post at a shared endpoint, using
