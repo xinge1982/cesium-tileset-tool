@@ -112,4 +112,30 @@ func TestBarrierWaveFeatureConversion(t *testing.T) {
 	if _, err = BuildRoadModelSlices(ctx, RoadModelInput{Features: fc}, RoadModelOptions{BuildType: BuildTypeRoadSideWall, OutputDir: t.TempDir()}); err != context.Canceled {
 		t.Fatal(err)
 	}
+	if _, err = BarrierWaveFeaturesFromGeoJSON(fc, RoadModelOptions{
+		WaveSubtypeField:   "bxdl",
+		WaveSubtypeMapping: map[string]string{"5": "wave_two"},
+		WavePostTemplates:  map[string]string{"wave_two": "post.glb"},
+	}); err == nil {
+		t.Fatal("expected error when wavePostTemplates is set without waveBoardTemplates")
+	}
+	if _, err = BarrierWaveFeaturesFromGeoJSON(fc, RoadModelOptions{
+		WaveSubtypeField:   "bxdl",
+		WaveSubtypeMapping: map[string]string{"5": "wave_two"},
+		WaveBoardTemplates: map[string]string{"wave_two": "board.glb"},
+	}); err == nil {
+		t.Fatal("expected error when waveBoardTemplates is set without wavePostTemplates")
+	}
+	paired, err := BarrierWaveFeaturesFromGeoJSON(fc, RoadModelOptions{
+		WaveSubtypeField:   "bxdl",
+		WaveSubtypeMapping: map[string]string{"5": "wave_two"},
+		WaveBoardTemplates: map[string]string{"wave_two": "board.glb"},
+		WavePostTemplates:  map[string]string{"wave_two": "post.glb"},
+	})
+	if err != nil {
+		t.Fatalf("unexpected pairing error: %v", err)
+	}
+	if paired[0].WaveBoardTemplatePath != "board.glb" || paired[0].WavePostTemplatePath != "post.glb" {
+		t.Fatalf("unexpected template paths: board=%q post=%q", paired[0].WaveBoardTemplatePath, paired[0].WavePostTemplatePath)
+	}
 }

@@ -1,54 +1,43 @@
 package common
 
 import (
-	"bytes"
-	"embed"
 	"fmt"
 	"math"
 	"slices"
-
-	"github.com/qmuntal/gltf"
+	"strings"
 )
 
-//go:embed models/two_waves_guardrail_4m.glb models/three_waves_guardrail_4m.glb
-var guardrailWaveModels embed.FS
-
-// BuildGuardrailWaveTemplates uses the matching stock board and places the
+// BuildGuardrailWaveTemplates loads the configured board GLB and places the
 // configured post's origin on the board's rear face at each joint.
 func (b *SurfaceBuilder) BuildGuardrailWaveTemplates(feature LineFeature, lines []LocalLine) error {
 	kind := featureFieldString(feature.Fields, "feature_type")
-	var boardPath string
 	var baseHeight float32
 	switch kind {
 	case "wave_two":
-		boardPath, baseHeight = "models/two_waves_guardrail_4m.glb", defaultGuardrailRailHeight
+		baseHeight = defaultGuardrailRailHeight
 	case "wave_three":
-		boardPath, baseHeight = "models/three_waves_guardrail_4m.glb", defaultGuardrailThreeWaveRailHeight
+		baseHeight = defaultGuardrailThreeWaveRailHeight
 	default:
 		return fmt.Errorf("unsupported wave post subtype %q", kind)
 	}
+	boardPath := strings.TrimSpace(feature.WaveBoardTemplatePath)
+	if boardPath == "" {
+		return fmt.Errorf("%s board template path is empty", kind)
+	}
+	postPath := strings.TrimSpace(feature.WavePostTemplatePath)
+	if postPath == "" {
+		return fmt.Errorf("%s post template path is empty", kind)
+	}
 
-	boardMesh, ok := b.instancedModels["embedded:"+boardPath]
-	if !ok {
-		data, err := guardrailWaveModels.ReadFile(boardPath)
-		if err != nil {
-			return err
-		}
-		doc := gltf.NewDocument()
-		if err := gltf.NewDecoder(bytes.NewReader(data)).Decode(doc); err != nil {
-			return fmt.Errorf("load wave board %s: %w", boardPath, err)
-		}
-		boardMesh, err = importInstancedModelDocument(b.doc, doc, boardPath)
-		if err != nil {
-			return err
-		}
-		b.instancedModels["embedded:"+boardPath] = boardMesh
+	boardMesh, err := b.ensureInstancedModelMesh(boardPath)
+	if err != nil {
+		return fmt.Errorf("%s board template: %w", kind, err)
 	}
 	dimensions, err := b.templateDimensions(boardMesh)
 	if err != nil {
 		return fmt.Errorf("wave board %s: %w", boardPath, err)
 	}
-	postMesh, err := b.ensureInstancedModelMesh(feature.WavePostTemplatePath)
+	postMesh, err := b.ensureInstancedModelMesh(postPath)
 	if err != nil {
 		return fmt.Errorf("%s post template: %w", kind, err)
 	}

@@ -40,7 +40,7 @@ func (p BarrierWavePlugin) BuildLine(runtime common.BuildRuntime, feature common
 			}
 			continue
 		}
-		if clipped[i].WavePostTemplatePath != "" {
+		if clipped[i].WaveBoardTemplatePath != "" || clipped[i].WavePostTemplatePath != "" {
 			if err := runtime.Meshes.BuildGuardrailWaveTemplates(clipped[i], lines); err != nil {
 				return nil, fmt.Errorf("build wave templates from clipped line %d: %w", i, err)
 			}

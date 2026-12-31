@@ -52,6 +52,7 @@ type RoadModelOptions struct {
 	WaveSubtype        string
 	WaveSubtypeField   string
 	WaveSubtypeMapping map[string]string
+	WaveBoardTemplates map[string]string
 	WavePostTemplates  map[string]string
 	NewJerseyTemplates map[string]string
 	AntiGlareTemplates map[string]AntiGlareTemplateOptions
@@ -246,8 +247,16 @@ func BarrierWaveFeaturesFromGeoJSON(fc *geojson.FeatureCollection, opt RoadModel
 			return nil, fmt.Errorf("wave feature %d has unsupported subtype %q", i, kind)
 		}
 		if kind == "wave_two" || kind == "wave_three" {
-			if path := strings.TrimSpace(opt.WavePostTemplates[kind]); path != "" {
-				features = append(features, LineFeature{FeatureInput: featureInput, WavePostTemplatePath: path})
+			boardPath := strings.TrimSpace(opt.WaveBoardTemplates[kind])
+			postPath := strings.TrimSpace(opt.WavePostTemplates[kind])
+			if boardPath != "" || postPath != "" {
+				if boardPath == "" {
+					return nil, fmt.Errorf("wave feature %d requires waveBoardTemplates.%s when wavePostTemplates.%s is set", i, kind, kind)
+				}
+				if postPath == "" {
+					return nil, fmt.Errorf("wave feature %d requires wavePostTemplates.%s when waveBoardTemplates.%s is set", i, kind, kind)
+				}
+				features = append(features, LineFeature{FeatureInput: featureInput, WaveBoardTemplatePath: boardPath, WavePostTemplatePath: postPath})
 				continue
 			}
 		}

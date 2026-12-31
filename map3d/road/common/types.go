@@ -200,8 +200,9 @@ func (f FeatureInput) Validate() error {
 type LineFeature struct {
 	// BarrierTemplatePath overrides procedural wave geometry with a rigid template.
 	BarrierTemplatePath string
-	// WavePostTemplatePath pairs the standard wave panels with a static GLB post.
-	WavePostTemplatePath string
+	// WaveBoardTemplatePath and WavePostTemplatePath pair a wave board GLB with a static GLB post.
+	WaveBoardTemplatePath string
+	WavePostTemplatePath  string
 	// GuardrailPosts overrides visible post defaults for this two-/three-wave feature.
 	GuardrailPosts *GuardrailPostOptions
 	// ChainSampling is generated on the complete source before tile/bound filtering.

@@ -132,7 +132,8 @@ type GeneratedRoadConfig struct {
 	WaveSubtype        string                                            `yaml:"waveSubtype" json:"waveSubtype"`
 	WaveSubtypeField   string                                            `yaml:"waveSubtypeField" json:"waveSubtypeField"`
 	WaveSubtypeMapping map[string]string                                 `yaml:"waveSubtypeMapping" json:"waveSubtypeMapping"`
-	// WavePostTemplates opts wave_two and wave_three into the paired board and post templates.
+	// WaveBoardTemplates and WavePostTemplates opt wave_two and wave_three into paired GLB board and post templates.
+	WaveBoardTemplates map[string]string                           `yaml:"waveBoardTemplates,omitempty" json:"waveBoardTemplates,omitempty"`
 	WavePostTemplates  map[string]string                           `yaml:"wavePostTemplates,omitempty" json:"wavePostTemplates,omitempty"`
 	NewJerseyTemplates map[string]string                           `yaml:"newJerseyTemplates,omitempty" json:"newJerseyTemplates,omitempty"`
 	AntiGlareTemplates map[string]GeneratedAntiGlareTemplateConfig `yaml:"antiGlareTemplates,omitempty" json:"antiGlareTemplates,omitempty"`

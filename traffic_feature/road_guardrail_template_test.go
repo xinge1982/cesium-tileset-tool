@@ -49,6 +49,9 @@ func TestGenerateAllGeoHashTileYuewuGuardrailTemplates(t *testing.T) {
 	for subtype, path := range source.Road.NewJerseyTemplates {
 		source.Road.NewJerseyTemplates[subtype] = filepath.Join("..", filepath.FromSlash(path))
 	}
+	for subtype, path := range source.Road.WaveBoardTemplates {
+		source.Road.WaveBoardTemplates[subtype] = filepath.Join("..", filepath.FromSlash(path))
+	}
 	for subtype, path := range source.Road.WavePostTemplates {
 		source.Road.WavePostTemplates[subtype] = filepath.Join("..", filepath.FromSlash(path))
 	}
